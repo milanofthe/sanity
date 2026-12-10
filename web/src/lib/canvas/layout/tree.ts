@@ -141,7 +141,7 @@ export interface MediaSize {
 
 /** Space between two pages of an expanded document, as a share of a page's
  *  width. */
-export const PAGE_GAP = 0.05;
+const PAGE_GAP = 0.05;
 
 /**
  * Columns and rows of an expanded document's pages.
