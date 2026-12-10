@@ -19,7 +19,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { base, launch, settled } from './browser.mjs';
+import { base, launch, settled, withPageHelpers } from './browser.mjs';
 
 const OUT = process.env.SANITY_OUT ?? 'assets';
 const HOME = process.env.SANITY_HOME_OUT ?? null;
@@ -29,6 +29,7 @@ if (HOME) mkdirSync(HOME, { recursive: true });
 const browser = await launch();
 const page = await browser.newPage({ viewport: { width: 1600, height: 1000 }, deviceScaleFactor: 2 });
 page.on('pageerror', (e) => console.log(`[error] ${e.message}`));
+await withPageHelpers(page);
 await page.addInitScript(() => {
   localStorage.setItem('sanity.theme', 'sanity');
   localStorage.setItem('sanity.dirLabels', '1');
@@ -40,53 +41,30 @@ async function open(demo) {
   await settled(page);
 }
 
-/** Stop the loop and draw frames by hand; see `__step`. */
+/** Stop the loop and draw frames by hand; see `step` in browser.mjs. */
 async function takeOver() {
   await page.evaluate(() => {
-    const app = window.__sanity.app;
-    cancelAnimationFrame(app.raf);
-    app.running = true;
-    window.__step = (seconds) => {
-      const dt = 1 / 60;
-      for (let t = 0; t < seconds - 1e-9; t += dt) {
-        app.scene.advance(dt);
-        app.scene.render(app.cam, dt);
-      }
-      app.scene.render(app.cam, 0);
-    };
+    window.__check.takeOver();
     // An edit to a file: `count` lines at `at` taken out and `add` lines
     // copied from `from` put in their place, as a payload of the kind the
     // backend sends, so the diff sees a real removal and a real addition.
     window.__edit = (path, at, count, from, add) => {
-      const d = app.scene.files.get(path).data;
+      const d = window.__sanity.app.scene.files.get(path).data;
       const order = [];
       for (let i = 0; i < d.lineCount; i++) {
         if (i === at) for (let k = 0; k < add; k++) order.push(from + k);
         if (i < at || i >= at + count) order.push(i);
       }
-      const spanStart = new Uint32Array(order.length + 1);
-      const spans = [];
-      order.forEach((i, k) => {
-        spanStart[k] = spans.length;
-        for (let s = d.spanStart[i]; s < d.spanStart[i + 1]; s++) spans.push(d.spans[s]);
-      });
-      spanStart[order.length] = spans.length;
-      return {
-        lineCount: order.length, langId: d.langId, flags: d.flags, spanStart,
-        lineCols: Uint16Array.from(order.map((i) => d.lineCols[i])),
-        lineIndent: Uint8Array.from(order.map((i) => d.lineIndent[i])),
-        lineState: new Uint8Array(order.length),
-        spans: Uint32Array.from(spans),
-      };
+      return window.__check.payload(d, order);
     };
   });
 }
 
 /** The text of what is on screen, for the scenes readable enough to show it. */
 const textIn = () => page.evaluate(async () => {
-  window.__step(0);
+  window.__check.step(0);
   await window.__sanity.app.lastSource?.ready?.();
-  window.__step(0);
+  window.__check.step(0);
 });
 
 /**
@@ -119,7 +97,7 @@ await open('pathsim');
 await takeOver();
 await page.evaluate(() => {
   window.__sanity.app.fit(0);
-  window.__step(0.1);
+  window.__check.step(0.1);
 });
 await shoot('screenshot-project.webp');
 
@@ -130,7 +108,7 @@ await page.evaluate(async () => {
   const app = window.__sanity.app;
   const d = app.layout.dirs.find((x) => x.path === 'src/pathsim');
   app.cam.fit(d.x, d.y, d.x + d.w, d.y + d.h, 0.02);
-  window.__step(0.1);
+  window.__check.step(0.1);
   const paths = [
     'src/pathsim/blocks/scope.py', 'src/pathsim/simulation.py', 'src/pathsim/events/schedule.py',
     'src/pathsim/solvers/esdirk43.py', 'src/pathsim/blocks/lti.py',
@@ -141,7 +119,7 @@ await page.evaluate(async () => {
   await app.applyBatch(batch, [], async () => {}, true);
   // The first files are adding their lines, the last are still taking theirs
   // away: the wave caught halfway across.
-  window.__step(0.36);
+  window.__check.step(0.36);
 });
 await shoot(null, 'sanity-change.png');
 
@@ -162,20 +140,20 @@ await page.evaluate(() => {
   app.cam.zoom = 1.25;
   app.cam.x = n.x - 12 + app.cam.vw / 2 / app.cam.zoom;
   app.cam.y = n.y + 14 + at * 14 + app.cam.vh / 6 / app.cam.zoom;
-  window.__step(0.1);
+  window.__check.step(0.1);
   // The file with six of its lines taken out, quietly, and then the file as
   // it is: the six arrive as added lines. The other way round, an edit of
   // the file, would draw the demo's text, which cannot be edited, in the
   // colours of lines moved from elsewhere.
   const original = app.scene.files.get(path).data;
   app.touch(path, window.__edit(path, at, 6, 0, 0), false);
-  window.__step(2);
+  window.__check.step(2);
   app.touch(path, original);
   // Into the arrival: the new lines at their greenest.
-  window.__step(0.4);
+  window.__check.step(0.4);
 });
 await textIn();
-await page.evaluate(() => window.__step(0));
+await page.evaluate(() => window.__check.step(0));
 await shoot('screenshot-code.webp');
 
 // --- The history: a real commit of the demo, its real files. ----------------
@@ -200,10 +178,10 @@ await page.evaluate(async ({ log, shown, touched }) => {
   // The whole project: the commit's four files are in tests and src, far
   // apart, and the box around them is most of it anyway.
   app.fit(0);
-  window.__step(0.1);
+  window.__check.step(0.1);
   const batch = paths.map((p, i) => [p, window.__edit(p, 20 + i * 9, 12, 2, 12)]);
   await app.applyBatch(batch, [], async () => {}, true);
-  window.__step(0.34);
+  window.__check.step(0.34);
 }, { log, shown, touched });
 await shoot('screenshot-history.webp', 'sanity-history.png');
 
@@ -230,14 +208,7 @@ await page.evaluate(async () => {
   const app = window.__sanity.app;
   // The directory with the most pictures in it, with some of its
   // neighbourhood.
-  const count = new Map();
-  for (const f of app.layout.files) {
-    if (!f.media) continue;
-    const d = f.path.split('/').slice(0, -1).join('/');
-    count.set(d, (count.get(d) ?? 0) + 1);
-  }
-  const best = [...count].sort((a, b) => b[1] - a[1])[0][0];
-  const d = app.layout.dirs.find((x) => x.path === best);
+  const d = window.__check.pictureDir();
   const grow = 0.6;
   app.cam.fit(d.x - d.w * grow, d.y - d.h * grow, d.x + d.w * (1 + grow), d.y + d.h * (1 + grow), 0);
   for (let i = 0; i < 20; i++) {

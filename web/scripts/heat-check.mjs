@@ -7,37 +7,14 @@
 // unnoticed until the watcher lands and then fail for reasons unrelated to it.
 
 import { decodePng } from './png.mjs';
-import { launch, settled, pixelDiff, zoomForPanels } from './browser.mjs';
+import { openApp, pixelDiff, zoomForPanels } from './browser.mjs';
 
-const base = process.env.SANITY_URL ?? 'http://localhost:5183';
-const src = process.env.SANITY_SRC ?? 'fixture=fixture';
-
-const browser = await launch();
-const page = await browser.newPage({ viewport: { width: 900, height: 600 }, deviceScaleFactor: 1 });
-page.on('pageerror', (e) => console.log(`[error] ${e.message}`));
-await page.goto(`${base}/?${src}`, { waitUntil: 'load' });
-await page.waitForFunction(
-  () => {
-    const t = document.querySelector('footer')?.textContent ?? '';
-    return t.length > 0 && !t.includes('indexing');
-  },
-  null,
-  { timeout: 180000 },
-);
-await settled(page);
+const { browser, page } = await openApp();
 // A zoom where a good number of panels are on screen with visible borders.
 // Picking a fixed zoom made this brittle: panels grew when wrapping landed,
 // so the same zoom showed a handful of them and touching them moved almost no
 // pixels. Search for a zoom that puts enough panels in view instead.
-const visible = await page.evaluate(async () => {
-  const app = window.__sanity.app;
-  for (const ppl of [6, 4.5, 3, 2, 1.4, 1]) {
-    window.__sanity.zoomTo(ppl / 14);
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-    if (app.stats.visibleFiles >= 20) return app.stats.visibleFiles;
-  }
-  return app.stats.visibleFiles;
-});
+const visible = await zoomForPanels(page, 20, [6, 4.5, 3, 2, 1.4, 1]);
 await page.waitForTimeout(700);
 console.log(`${visible} panels in view`);
 
@@ -62,11 +39,11 @@ const touched = await page.evaluate(() => {
   for (const path of paths) app.touch(path);
   let flash = 0;
   for (const p of paths) flash = Math.max(flash, window.__sanity.flashAt(app.scene.files.get(p).since));
-  return { count: paths.length, flash };
+  return { paths, count: paths.length, flash };
 });
 const after = await page.screenshot({ type: 'png' });
 
-const changed = pixelDiff(decodePng, before, after);
+const changed = pixelDiff(decodePng(before), decodePng(after));
 console.log(
   `touched ${touched.count} files at flash ${touched.flash.toFixed(2)}, ` +
     `${changed} pixels changed`,
@@ -85,19 +62,17 @@ if (!(touched.flash > 0.9)) {
 
 // The clock itself, on the panels that were touched rather than on whichever
 // file happens to be first in the map: only the visible ones were touched.
-const clocks = await page.evaluate(() => {
+const clocks = await page.evaluate((paths) => {
   const app = window.__sanity.app;
-  const [vx0, vy0, vx1, vy1] = app.cam.visibleRect(0);
   let fresh = 0;
   let youngest = Infinity;
-  for (const f of app.scene.files.values()) {
-    const n = f.node;
-    if (n.x > vx1 || n.y > vy1 || n.x + n.w < vx0 || n.y + n.h < vy0) continue;
+  for (const p of paths) {
+    const f = app.scene.files.get(p);
     if (window.__sanity.markAt(f.since) > 0) fresh++;
     youngest = Math.min(youngest, f.since);
   }
   return { fresh, youngest, recent: app.recentCount() };
-});
+}, touched.paths);
 if (clocks.fresh === 0) {
   console.log('FAIL  touch started no change clock on any visible panel');
   failures++;

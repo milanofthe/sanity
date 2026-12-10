@@ -111,6 +111,12 @@ impl FileData {
         self.line_cols.len()
     }
 
+    #[cfg(test)]
+    pub(crate) fn line_kinds(&self, line: usize) -> Vec<u8> {
+        let spans = &self.spans[self.span_start[line] as usize..self.span_start[line + 1] as usize];
+        spans.iter().map(|&s| span_kind(s)).collect()
+    }
+
     /// Checks the invariants the renderer relies on. Cheap enough to call on
     /// every encode in debug builds, and a wrong `span_start` prefix is the
     /// kind of bug that would otherwise surface as one file drawing another

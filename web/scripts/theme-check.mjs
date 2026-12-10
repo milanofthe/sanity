@@ -99,7 +99,7 @@ for (const { id, label } of list) {
   const textGap = Math.abs(lum(pal.surface.panelLabel) - lum(pal.surface.panelBg));
   const panelGap = Math.abs(lum(pal.surface.panelBg) - lum(pal.surface.bg));
 
-  const diff = previous ? pixelDiff(decodePng, previous, now.shot) : null;
+  const diff = previous ? pixelDiff(decodePng(previous), decodePng(now.shot)) : null;
   console.log(
     `${label.padEnd(9)} ${total - same}/${total} colours its own · ` +
       `text/panel ${textGap.toFixed(2)} · panel/canvas ${panelGap.toFixed(3)}` +

@@ -1,6 +1,8 @@
 // Pictures decoded to raw premultiplied pixels off the main thread; see
 // imagedecode.ts.
 
+import { drawPremultiplied } from './premultiply.ts';
+
 interface Request {
   id: number;
   bytes: ArrayBuffer;
@@ -28,23 +30,9 @@ self.onmessage = async (e: MessageEvent<Request>) => {
       post({ unsupported: true });
       return;
     }
-    ctx.drawImage(bmp, 0, 0, w, h);
+    const pixels = drawPremultiplied(ctx, bmp, w, h);
     bmp.close();
-    const data = ctx.getImageData(0, 0, w, h).data;
-    // Premultiplied, which is how every picture texture is held, and counted
-    // on the way: a picture mostly transparent needs a sheet under it.
-    let clear = 0;
-    for (let i = 0; i < data.length; i += 4) {
-      const a = data[i + 3];
-      if (a < 128) clear++;
-      if (a === 255) continue;
-      const f = a / 255;
-      data[i] = data[i] * f + 0.5;
-      data[i + 1] = data[i + 1] * f + 0.5;
-      data[i + 2] = data[i + 2] * f + 0.5;
-    }
-    const pixels = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-    post({ w, h, data: pixels, clear: clear / (w * h) }, [pixels.buffer]);
+    post(pixels, [pixels.data.buffer]);
   } catch {
     post({ failed: true });
   }

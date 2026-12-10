@@ -9,7 +9,7 @@
 // left on the main thread is an upload of those, a few milliseconds at most.
 //
 // Run it in the engine that matters: SANITY_ENGINE=webkit.
-import { base, launch, settled } from './browser.mjs';
+import { launch, openDemo, settled, withPageHelpers } from './browser.mjs';
 
 /** Frames of the 240 that may take longer than 25 ms, and the longest a
  *  single upload may take. Measured in WebKit: 4 and 4 ms; in Chromium: 0
@@ -19,22 +19,15 @@ const WORST_UPLOAD_MS = 12;
 
 const browser = await launch();
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: 2 });
-await page.goto(`${base}/?demo=pathsim`, { waitUntil: 'load' });
-await page.waitForFunction(() => (document.querySelector('footer')?.textContent ?? '').includes('files'), null, { timeout: 60000 });
+await withPageHelpers(page);
+await openDemo(page, 'pathsim');
 await settled(page);
 
 const r = await page.evaluate(async () => {
   const app = window.__sanity.app;
   const media = app.scene.media;
   // The directory with the most pictures in it.
-  const count = new Map();
-  for (const f of app.layout.files) {
-    if (!f.media) continue;
-    const d = f.path.split('/').slice(0, -1).join('/');
-    count.set(d, (count.get(d) ?? 0) + 1);
-  }
-  const dirPath = [...count].sort((a, b) => b[1] - a[1])[0][0];
-  const d = app.layout.dirs.find((x) => x.path === dirPath);
+  const d = window.__check.pictureDir();
   const z0 = Math.min(app.cam.vw / d.w, app.cam.vh / d.h);
   const before = { ...media.stats() };
   // The worst upload is kept since the project opened; this run is what is

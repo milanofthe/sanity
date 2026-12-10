@@ -62,10 +62,6 @@ const CASES = [
 
 const browser = await launch();
 const page = await browser.newPage();
-let lastLine = null;
-page.on('console', (m) => {
-  if (m.text().startsWith('layout:')) lastLine = m.text();
-});
 page.on('pageerror', (e) => console.log(`[error] ${e.message}`));
 
 let failures = 0;
@@ -93,51 +89,57 @@ const SHORT_SHARE = 3.3;
 const INFLATION = 2.5;
 
 for (const { cfg, fill: minFill, bloat: maxBloat } of CASES) {
-  lastLine = null;
   await page.goto(`${base}/?${cfg}`, { waitUntil: 'load' });
   await page.waitForFunction(() => Boolean(window.__sanity), null, { timeout: 60000 });
   await settled(page);
   await page.waitForTimeout(1200);
-  if (!lastLine) {
+  const measured = await page.evaluate(() => window.__sanity.app.freshLayout);
+  if (!measured) {
     console.log(`${cfg.padEnd(24)} NO STATS`);
     failures++;
     continue;
   }
-  const num = (k) => {
-    const m = lastLine.match(new RegExp(`${k} ([0-9.]+)`));
-    return m ? Number(m[1]) : NaN;
-  };
-  const fill = num('fill') / 100;
+  const { stats: st, passes, ms } = measured;
   const problems = [];
-  if (num('overlaps') !== 0) problems.push(`overlaps=${num('overlaps')}`);
-  if (num('offgrid') !== 0) problems.push(`offgrid=${num('offgrid')}`);
+  if (st.overlaps !== 0) problems.push(`overlaps=${st.overlaps}`);
+  if (st.offGrid !== 0) problems.push(`offgrid=${st.offGrid}`);
   // misfits are cosmetic (a panel narrower than preferred); unusable is not.
-  if (num('unusable') !== 0) problems.push(`unusable=${num('unusable')}`);
+  if (st.unusable !== 0) problems.push(`unusable=${st.unusable}`);
   // Lines with nowhere to go: the wrapping equivalent of clipping, and just
   // as much a loss of content.
-  if (num('overflowing') !== 0) problems.push(`overflowing=${num('overflowing')}`);
+  if (st.overflowing !== 0) problems.push(`overflowing=${st.overflowing}`);
   // A placeholder with nowhere to go is a file the view claims to be showing
   // and is not.
-  if (num('hidden') !== 0) problems.push(`hidden=${num('hidden')}`);
+  if (st.hiddenStubs !== 0) problems.push(`hidden=${st.hiddenStubs}`);
   // Anything standing outside its own directory box is in somebody else's.
-  if (num('escapes') !== 0) problems.push(`escapes=${num('escapes')}`);
-  if (fill < minFill) problems.push(`fill=${(fill * 100).toFixed(1)}% < ${minFill * 100}%`);
-  const bloat = num('bloat p95');
-  if (!(bloat <= maxBloat)) problems.push(`bloat p95=${bloat.toFixed(2)} > ${maxBloat}`);
+  if (st.escapes !== 0) problems.push(`escapes=${st.escapes}`);
+  if (st.fill < minFill) problems.push(`fill=${(st.fill * 100).toFixed(1)}% < ${minFill * 100}%`);
+  if (!(st.bloatP95 <= maxBloat)) problems.push(`bloat p95=${st.bloatP95.toFixed(2)} > ${maxBloat}`);
   // What short files cost the canvas for staying in fewer columns. Bounded,
   // because nothing else in this check would notice it growing.
-  const shortShare = num('short share');
-  if (!(shortShare <= SHORT_SHARE)) {
-    problems.push(`short share=${shortShare.toFixed(2)} > ${SHORT_SHARE}`);
+  if (!(st.shortShare <= SHORT_SHARE)) {
+    problems.push(`short share=${st.shortShare.toFixed(2)} > ${SHORT_SHARE}`);
   }
-  const inflation = num('inflation');
-  if (!(inflation <= INFLATION)) problems.push(`inflation=${inflation.toFixed(2)} > ${INFLATION}`);
+  if (!(st.inflation <= INFLATION)) problems.push(`inflation=${st.inflation.toFixed(2)} > ${INFLATION}`);
   // The pass count is reported, not asserted: the pathological case converges
   // on its last allowed pass, and the layout it produces is still valid. What
   // actually has to hold is `unusable`, `overlaps` and `offgrid`, above.
   const verdict = problems.length === 0 ? 'ok' : `FAIL ${problems.join(' ')}`;
   if (problems.length) failures++;
-  console.log(`${cfg.padEnd(24)} ${verdict.padEnd(34)} ${lastLine.slice(8)}`);
+  console.log(
+    `${cfg.padEnd(24)} ${verdict.padEnd(34)} fill ${(st.fill * 100).toFixed(1)}% · aspect ${st.aspect.toFixed(2)} · ` +
+      `${st.dirCount} dirs · misfits ${st.misfits} · unusable ${st.unusable} · ` +
+      `overflowing ${st.overflowing} · hidden ${st.hiddenStubs} · escapes ${st.escapes} · ` +
+      `overlaps ${st.overlaps} · offgrid ${st.offGrid} · mean aspect ${st.meanAspect.toFixed(2)} · ` +
+      `mean cols ${st.meanCols.toFixed(1)} · ` +
+      `bloat p95 ${st.bloatP95.toFixed(2)} · bloat max ${st.bloatMax.toFixed(2)} · ` +
+      `short share ${st.shortShare.toFixed(2)} · breaks ${st.breaks.toFixed(1)} · ` +
+      `inflation ${st.inflation.toFixed(2)} · passes ${passes} · ${ms.toFixed(0)} ms` +
+      (st.overlaps > 0
+        ? ` · worst ${st.worstOverlap.path} ${st.worstOverlap.children} kids in ` +
+          `${st.worstOverlap.cellsW}x${st.worstOverlap.cellsH} cells`
+        : ''),
+  );
 }
 
 await browser.close();

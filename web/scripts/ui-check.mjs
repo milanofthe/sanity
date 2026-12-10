@@ -18,7 +18,7 @@
 
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { base, launch, settled } from './browser.mjs';
+import { launch, openDemo, settled } from './browser.mjs';
 
 const SRC = 'web/src';
 
@@ -59,16 +59,7 @@ if (offenders.length > 0) {
 // --- 2. the type scale, as rendered ---------------------------------------
 const browser = await launch();
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: 1 });
-await page.goto(`${base}/?demo=pathsim`, { waitUntil: 'load' });
-const ok = await page
-  .waitForFunction(() => (document.querySelector('footer')?.textContent ?? '').includes('files'), null, { timeout: 60000 })
-  .then(() => true)
-  .catch(() => false);
-if (!ok) {
-  console.log('no demo in this build, run `npm run demo` first: skipped');
-  await browser.close();
-  process.exit(0);
-}
+await openDemo(page, 'pathsim');
 await settled(page);
 
 // Every menu open in turn, so their contents are in the page when it is read.

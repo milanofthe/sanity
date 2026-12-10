@@ -4,6 +4,7 @@
 	// they cannot drift apart in width, padding or dismiss behaviour.
 	import type { Snippet } from 'svelte';
 	import Icon from './Icon.svelte';
+	import { dismiss } from './dismiss';
 
 	// `open` is controlled rather than bound: the toolbar keeps at most one
 	// menu open, and that rule belongs to whoever owns the set, not to each
@@ -27,21 +28,9 @@
 		onclose?: () => void;
 		children: Snippet;
 	} = $props();
-
-	let root: HTMLDivElement | undefined = $state();
-
-	function onWindowPointerDown(e: PointerEvent) {
-		if (!open) return;
-		if (root && !root.contains(e.target as Node)) onclose?.();
-	}
-	function onWindowKeyDown(e: KeyboardEvent) {
-		if (open && e.key === 'Escape') onclose?.();
-	}
 </script>
 
-<svelte:window onpointerdown={onWindowPointerDown} onkeydown={onWindowKeyDown} />
-
-<div class="menu" bind:this={root}>
+<div class="menu" {@attach open && onclose && dismiss(onclose)}>
 	<button class="trigger" class:on={open} onclick={() => ontoggle?.()}>
 		{label}
 		<span class="caret" class:up={open}><Icon name="chevron-down" size={13} /></span>

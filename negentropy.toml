@@ -1,0 +1,8 @@
+public = ["crates/sanity-core/src/wire.rs", "web/src/lib/canvas/data/wire.ts"]
+constants = ["web/src/lib/metrics.ts"]
+library = ["crates/**/src/**", "web/src/**"]
+
+[[reported]]
+check = "print"
+match = '^web/src/lib/sources/tauri\.ts: .*console\.log\(message\)'
+reason = "This line is the sink of uiLog, the logger of the frontend, which writes to the webview console and forwards the same line to the terminal."

@@ -23,19 +23,14 @@
 // text stayed soft until something else drew; and a drag by whole pixels, from a
 // camera on a half pixel, draws every frame as an exact shift of the one
 // before, at every level of detail.
-import { base, launch, settled } from './browser.mjs';
+import { openApp, settled } from './browser.mjs';
 
 /** Share of pixels, in percent, a frame of a drag may differ from the one
  *  before it shifted by the drag. Measured: 0.00 to 0.01 at five zooms, from
  *  0.5 to 2.1 before the rounding was split. */
 const SHIFT_LIMIT = 0.05;
 
-const browser = await launch();
-const page = await browser.newPage({ viewport: { width: 1000, height: 700 }, deviceScaleFactor: 1 });
-page.on('pageerror', (e) => console.log(`[error] ${e.message}`));
-await page.goto(`${base}/?demo=pathsim`, { waitUntil: 'load' });
-await page.waitForFunction(() => (document.querySelector('footer')?.textContent ?? '').includes('files'), null, { timeout: 60000 });
-await settled(page);
+const { browser, page } = await openApp({ width: 1000, height: 700, source: 'demo=pathsim' });
 
 let failed = false;
 const fail = (msg) => {

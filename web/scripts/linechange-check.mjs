@@ -16,20 +16,15 @@
 // the state could be right while nothing is drawn.
 
 import { decodePng } from './png.mjs';
-import { base, canvasBox, frameOnScreen, launch, pixelDiff, settled, src } from './browser.mjs';
+import {
+  canvasBox, frameOnScreen, ink, launch, loadApp, pixelDiff, settled, withPageHelpers,
+} from './browser.mjs';
 
 const browser = await launch();
 const page = await browser.newPage({ viewport: { width: 900, height: 600 }, deviceScaleFactor: 1 });
 page.on('pageerror', (e) => console.log(`[error] ${e.message}`));
-await page.goto(`${base}/?${src}`, { waitUntil: 'load' });
-await page.waitForFunction(
-  () => {
-    const t = document.querySelector('footer')?.textContent ?? '';
-    return t.length > 0 && !t.includes('indexing');
-  },
-  null,
-  { timeout: 180000 },
-);
+await withPageHelpers(page);
+await loadApp(page);
 await settled(page);
 
 let failures = 0;
@@ -79,33 +74,14 @@ console.log(`editing ${target}`);
 // Build a version of the file with a run of lines cut out of the middle. A
 // real removal, through the same payload shape the backend produces, so what
 // the diff sees is what it would see from the watcher.
-await page.evaluate((path) => {
-  window.__sanity.spliced = (from, count) => {
-    const app = window.__sanity.app;
-    const f = app.scene.files.get(path);
-    const d = f.data;
+await page.evaluate(() => {
+  window.__sanity.spliceOf = (path, from, count) => {
+    const d = window.__sanity.app.scene.files.get(path).data;
     const keep = [];
     for (let i = 0; i < d.lineCount; i++) if (i < from || i >= from + count) keep.push(i);
-    const spanStart = new Uint32Array(keep.length + 1);
-    const spans = [];
-    for (let k = 0; k < keep.length; k++) {
-      spanStart[k] = spans.length;
-      const i = keep[k];
-      for (let s = d.spanStart[i]; s < d.spanStart[i + 1]; s++) spans.push(d.spans[s]);
-    }
-    spanStart[keep.length] = spans.length;
-    return {
-      lineCount: keep.length,
-      langId: d.langId,
-      flags: d.flags,
-      spanStart,
-      lineCols: Uint16Array.from(keep.map((i) => d.lineCols[i])),
-      lineIndent: Uint8Array.from(keep.map((i) => d.lineIndent[i])),
-      lineState: Uint8Array.from(keep.map((i) => d.lineState[i])),
-      spans: Uint32Array.from(spans),
-    };
+    return window.__check.payload(d, keep, true);
   };
-}, target);
+});
 
 // Placed again: between the first call and here the fixture finishes loading
 // its text, which reopens the scene and refits the camera.
@@ -144,7 +120,7 @@ console.log(`cutting ${CUT} lines at ${seam.from}, seam lands on a line of ${sea
 const started = await page.evaluate(([path, mid, count]) => {
   const app = window.__sanity.app;
   const f = app.scene.files.get(path);
-  const next = window.__sanity.spliced(mid, count);
+  const next = window.__sanity.spliceOf(path, mid, count);
   const linesBefore = f.data.lineCount;
   app.touch(path, next);
   return {
@@ -178,7 +154,7 @@ if (started.showing !== started.linesBefore) {
 // The removal has to be visible.
 await frameOnScreen(page);
 const removing = await page.screenshot({ type: 'png' });
-const removeDiff = pixelDiff(decodePng, before, removing);
+const removeDiff = pixelDiff(decodePng(before), decodePng(removing));
 if (removeDiff < 200) fail(`the removal moved only ${removeDiff} pixels`);
 else console.log(`ok    the removal is on screen (${removeDiff} pixels)`);
 
@@ -210,24 +186,27 @@ if (rest.lines !== started.linesAfter) fail('the file did not end up as the new 
 
 await frameOnScreen(page);
 const after = await page.screenshot({ type: 'png' });
-if (pixelDiff(decodePng, removing, after) < 200) {
+if (pixelDiff(decodePng(removing), decodePng(after)) < 200) {
   fail('the picture at rest is the same as during the removal');
 } else {
   console.log('ok    the end state differs from the removal');
 }
 
+const marksOf = (path) =>
+  page.evaluate((p) => {
+    const f = window.__sanity.app.scene.files.get(p);
+    let n = 0;
+    for (let i = 0; i < f.data.lineState.length; i++) if (f.data.lineState[i] !== 0) n++;
+    return { marked: n, state: f.state, since: f.since, changed: window.__sanity.app.changedCount() };
+  }, path);
+
 // The lines that arrived keep a mark once the animation is over.
-const marked = await page.evaluate((path) => {
-  const f = window.__sanity.app.scene.files.get(path);
-  let n = 0;
-  for (let i = 0; i < f.data.lineState.length; i++) if (f.data.lineState[i] !== 0) n++;
-  return { lines: n, state: f.state, since: f.since };
-}, target);
+const marked = await marksOf(target);
 console.log(
-  `${marked.lines} lines marked, panel state ${marked.state}, ` +
+  `${marked.marked} lines marked, panel state ${marked.state}, ` +
     `${marked.since.toFixed(2)} s since the change`,
 );
-if (marked.lines === 0) {
+if (marked.marked === 0) {
   fail('the change left no mark, so a save is invisible a second later');
 } else {
   console.log('ok    the changed lines keep a band after the animation');
@@ -312,7 +291,7 @@ await page.evaluate(([path, saved]) => {
   f.data.lineState.set(saved.kept);
   f.state = saved.wasState;
 }, [target, withoutMarks]);
-const markPixels = pixelDiff(decodePng, withMarks, bare, 20, rect);
+const markPixels = pixelDiff(decodePng(withMarks), decodePng(bare), 20, rect);
 if (markPixels < 200) fail(`the marks moved only ${markPixels} pixels inside the panel`);
 else console.log(`ok    the marks are on screen (${markPixels} pixels inside the panel)`);
 
@@ -352,25 +331,7 @@ const grown = await page.evaluate(async (path) => {
   const d = f.data;
   // Twice the file, which no panel sized for one copy can hold.
   const n = d.lineCount;
-  const keep = [...Array(n).keys(), ...Array(n).keys()];
-  const spanStart = new Uint32Array(keep.length + 1);
-  const spans = [];
-  for (let k = 0; k < keep.length; k++) {
-    spanStart[k] = spans.length;
-    const i = keep[k];
-    for (let s = d.spanStart[i]; s < d.spanStart[i + 1]; s++) spans.push(d.spans[s]);
-  }
-  spanStart[keep.length] = spans.length;
-  const next = {
-    lineCount: keep.length,
-    langId: d.langId,
-    flags: d.flags,
-    spanStart,
-    lineCols: Uint16Array.from(keep.map((i) => d.lineCols[i])),
-    lineIndent: Uint8Array.from(keep.map((i) => d.lineIndent[i])),
-    lineState: new Uint8Array(keep.length),
-    spans: Uint32Array.from(spans),
-  };
+  const next = window.__check.payload(d, [...Array(n).keys(), ...Array(n).keys()]);
 
   const fits = app.fitsInPlace(path, next);
   let relayouts = 0;
@@ -410,12 +371,7 @@ await page
   .waitForFunction((p) => !window.__sanity.app.scene.files.get(p).change, target, { timeout: 30000 })
   .catch(() => {});
 await settled(page);
-const marks = await page.evaluate((path) => {
-  const f = window.__sanity.app.scene.files.get(path);
-  let n = 0;
-  for (let i = 0; i < f.data.lineState.length; i++) if (f.data.lineState[i] !== 0) n++;
-  return { marked: n, state: f.state, changed: window.__sanity.app.changedCount() };
-}, target);
+const marks = await marksOf(target);
 console.log(`after the relayout: ${marks.marked} lines marked, panel state ${marks.state}`);
 if (marks.marked === 0 || marks.changed === 0) {
   fail('a relayout swallowed the change: nothing is marked afterwards');
@@ -466,27 +422,6 @@ const other = await page.evaluate(() => {
     .sort((a, b) => b.data.lineCount - a.data.lineCount)[0];
   if (!f) return null;
   const path = f.node.path;
-  // Its own splicer: the one above is closed over `target`.
-  window.__sanity.spliceOf = (from, count) => {
-    const d = app.scene.files.get(path).data;
-    const keep = [];
-    for (let i = 0; i < d.lineCount; i++) if (i < from || i >= from + count) keep.push(i);
-    const spanStart = new Uint32Array(keep.length + 1);
-    const spans = [];
-    for (let k = 0; k < keep.length; k++) {
-      spanStart[k] = spans.length;
-      const i = keep[k];
-      for (let s = d.spanStart[i]; s < d.spanStart[i + 1]; s++) spans.push(d.spans[s]);
-    }
-    spanStart[keep.length] = spans.length;
-    return {
-      lineCount: keep.length, langId: d.langId, flags: d.flags, spanStart,
-      lineCols: Uint16Array.from(keep.map((i) => d.lineCols[i])),
-      lineIndent: Uint8Array.from(keep.map((i) => d.lineIndent[i])),
-      lineState: Uint8Array.from(keep.map((i) => d.lineState[i])),
-      spans: Uint32Array.from(spans),
-    };
-  };
   // The zoom this app is meant to be watched at: a line under two pixels,
   // where a panel is its overview texture and nothing else.
   app.cam.zoom = 1.7 / 14;
@@ -515,32 +450,18 @@ if (!other) {
     height: Math.max(8, other.h - 8),
   };
 
-  /** Share of the panel that is not its own background, which is what "the
-   *  content is drawn" means at a zoom where a line is under two pixels. */
-  const ink = async () => {
-    const png = decodePng(await page.screenshot({ type: 'png', clip }));
-    const counts = new Map();
-    for (let i = 0; i < png.data.length; i += 4) {
-      const key = (png.data[i] << 16) | (png.data[i + 1] << 8) | png.data[i + 2];
-      counts.set(key, (counts.get(key) ?? 0) + 1);
-    }
-    let top = 0;
-    for (const c of counts.values()) top = Math.max(top, c);
-    return 1 - top / (png.width * png.height);
-  };
-
-  const inkBefore = await ink();
+  const inkBefore = (await ink(page, clip)).ink;
   const shrink = await page.evaluate(([path, count]) => {
     const app = window.__sanity.app;
     const f = app.scene.files.get(path);
-    app.touch(path, window.__sanity.spliceOf(Math.floor(f.data.lineCount / 2), count));
+    app.touch(path, window.__sanity.spliceOf(path, Math.floor(f.data.lineCount / 2), count));
     return { node: f.node.lineCount, data: f.change?.pending?.lineCount ?? f.data.lineCount };
   }, [other.path, CUT]);
   // Past the whole gesture, so what is measured is the panel at rest.
   await page.waitForTimeout(1600);
   await settled(page);
   await frameOnScreen(page);
-  const inkAfter = await ink();
+  const inkAfter = (await ink(page, clip)).ink;
   console.log(
     `overview: ${other.path} at ${other.lines} lines, ${(inkBefore * 100).toFixed(1)}% of the ` +
       `panel drawn; after cutting ${CUT} it is ${shrink.data} lines in a node of ${shrink.node}, ` +

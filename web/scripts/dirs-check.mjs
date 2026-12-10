@@ -11,7 +11,7 @@
 //   cost         the label pass is a small part of a frame, on the demo and
 //                on ten thousand files.
 import { decodePng } from './png.mjs';
-import { base, canvasBox, frameOnScreen, launch, settled } from './browser.mjs';
+import { base, canvasBox, frameOnScreen, launch, pixelDiff, settled } from './browser.mjs';
 
 /** Labels the whole view of pathsim has at least: its four top-level parts
  *  and a few below them. Measured 11. */
@@ -106,18 +106,11 @@ await page.evaluate(() => { window.__sanity.app.scene.labels = true; });
 const dpr = on.width / 1400;
 let weakest = 1;
 for (const l of whole.labels.filter((x) => x.alpha >= 1)) {
-  let changed = 0;
-  let all = 0;
-  for (let y = Math.ceil(l.plate.y * dpr); y < Math.floor((l.plate.y + l.plate.h) * dpr); y++) {
-    for (let x = Math.ceil(l.plate.x * dpr); x < Math.floor((l.plate.x + l.plate.w) * dpr); x++) {
-      const i = (y * on.width + x) * 4;
-      const d = Math.abs(on.data[i] - off.data[i]) + Math.abs(on.data[i + 1] - off.data[i + 1])
-        + Math.abs(on.data[i + 2] - off.data[i + 2]);
-      all++;
-      if (d > 30) changed++;
-    }
-  }
-  weakest = Math.min(weakest, changed / all);
+  const x = Math.ceil(l.plate.x * dpr);
+  const y = Math.ceil(l.plate.y * dpr);
+  const w = Math.floor((l.plate.x + l.plate.w) * dpr) - x;
+  const h = Math.floor((l.plate.y + l.plate.h) * dpr) - y;
+  weakest = Math.min(weakest, pixelDiff(on, off, 30, { x, y, w, h }) / (w * h));
 }
 report(weakest >= MIN_DRAWN, `labels drawn: the weakest changes ${(weakest * 100).toFixed(0)} percent of its plate`);
 const demoMs = await cost();

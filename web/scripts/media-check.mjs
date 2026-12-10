@@ -16,8 +16,7 @@
 //   A picture arriving into a parked render loop. The loop stops when nothing
 //   moves, so a decode that finishes afterwards has to wake it.
 
-import { decodePng } from './png.mjs';
-import { base, canvasBox, frameOnScreen, launch, settled } from './browser.mjs';
+import { canvasBox, frameOnScreen, ink, launch, openDemo, settled } from './browser.mjs';
 
 const browser = await launch();
 const page = await browser.newPage({ viewport: { width: 1200, height: 800 }, deviceScaleFactor: 1 });
@@ -25,23 +24,7 @@ page.on('pageerror', (e) => console.log(`[error] ${e.message}`));
 // The demo repositories carry their pictures; the fixture does not.
 // pathsim for images, rslab for documents; SANITY_DEMO picks another.
 const repo = process.env.SANITY_DEMO ?? 'rslab';
-await page.goto(`${base}/?demo=${repo}`, { waitUntil: 'load' });
-const ok = await page
-  .waitForFunction(
-    () => {
-      const t = document.querySelector('footer')?.textContent ?? '';
-      return t.length > 0 && t.includes('files');
-    },
-    null,
-    { timeout: 60000 },
-  )
-  .then(() => true)
-  .catch(() => false);
-if (!ok) {
-  console.log('no demo in this build, run `npm run demo` first: skipped');
-  await browser.close();
-  process.exit(0);
-}
+await openDemo(page, repo);
 await settled(page);
 
 let failures = 0;
@@ -59,12 +42,13 @@ if (pictures === 0) {
   process.exit(0);
 }
 
-/** Put one picture on screen, large, and report where it landed. */
-const framePicture = async () =>
-  page.evaluate(() => {
+/** Put the largest picture or document on screen, large, and report where it
+ *  landed and how much of its panel is drawn. */
+const frameLargest = async (kind) => {
+  const at = await page.evaluate((kind) => {
     const app = window.__sanity.app;
     const f = [...app.scene.files.values()]
-      .filter((x) => x.node.media && x.node.media.w > 800)
+      .filter((x) => (kind === 'document' ? x.node.media?.kind === 'document' : x.node.media && x.node.media.w > 800))
       .sort((a, b) => b.node.w * b.node.h - a.node.w * a.node.h)[0];
     app.cam.fit(f.node.x, f.node.y, f.node.x + f.node.w, f.node.y + f.node.h, 0.02);
     app.invalidate();
@@ -72,47 +56,38 @@ const framePicture = async () =>
     const [ex, ey] = app.cam.worldToScreen(f.node.x + f.node.w, f.node.y + f.node.h);
     return {
       path: f.node.path,
-      source: `${f.node.media.w}x${f.node.media.h}`,
+      media: f.node.media,
       x: Math.round(sx), y: Math.round(sy), w: Math.round(ex - sx), h: Math.round(ey - sy),
     };
+  }, kind);
+  // Long enough for a fetch and a decode, which is the one wait here that is
+  // not driven by a settled canvas.
+  await page.waitForTimeout(2500);
+  await settled(page);
+  await frameOnScreen(page);
+  const box = await canvasBox(page);
+  const drawn = await ink(page, {
+    x: box.x + at.x + 4,
+    y: box.y + at.y + 18,
+    width: Math.max(8, at.w - 8),
+    height: Math.max(8, at.h - 24),
   });
-
-const shot = await framePicture();
-// Long enough for a fetch and a decode, which is the one wait here that is
-// not driven by a settled canvas.
-await page.waitForTimeout(2500);
-await settled(page);
-await frameOnScreen(page);
-
-const box = await canvasBox(page);
-const clip = {
-  x: box.x + shot.x + 4,
-  y: box.y + shot.y + 18,
-  width: Math.max(8, shot.w - 8),
-  height: Math.max(8, shot.h - 24),
+  return { ...at, ...drawn };
 };
-const png = decodePng(await page.screenshot({ type: 'png', clip }));
-const counts = new Map();
-for (let i = 0; i < png.data.length; i += 4) {
-  const key = (png.data[i] << 16) | (png.data[i + 1] << 8) | png.data[i + 2];
-  counts.set(key, (counts.get(key) ?? 0) + 1);
-}
-let top = 0;
-for (const c of counts.values()) top = Math.max(top, c);
-const ink = 1 - top / (png.width * png.height);
 
+const shot = await frameLargest('picture');
 const held = await page.evaluate(() => window.__sanity.app.scene.media.stats());
 console.log(
-  `${pictures} pictures · ${shot.path.split('/').pop()} at ${shot.source} in a ` +
-    `${shot.w}x${shot.h} panel: ${(ink * 100).toFixed(1)}% of it drawn, ` +
-    `${counts.size} colours · cache ${held.count} images, ${(held.bytes / 1048576).toFixed(1)} MB`,
+  `${pictures} pictures · ${shot.path.split('/').pop()} at ${shot.media.w}x${shot.media.h} in a ` +
+    `${shot.w}x${shot.h} panel: ${(shot.ink * 100).toFixed(1)}% of it drawn, ` +
+    `${shot.colours} colours · cache ${held.count} images, ${(held.bytes / 1048576).toFixed(1)} MB`,
 );
 // Three percent, not thirty: a block diagram is thin lines on an even
 // background, and the one this picked came out at 9.5 percent while being
 // perfectly legible. The colour count is the stronger signal, since a
 // placeholder has one colour and a drawing has hundreds.
-if (ink < 0.03) fail(`the picture is not visible: ${(ink * 100).toFixed(1)}% of the panel is drawn`);
-if (counts.size < 20) fail(`only ${counts.size} colours in the panel, so it is not an image`);
+if (shot.ink < 0.03) fail(`the picture is not visible: ${(shot.ink * 100).toFixed(1)}% of the panel is drawn`);
+if (shot.colours < 20) fail(`only ${shot.colours} colours in the panel, so it is not an image`);
 if (held.count === 0) fail('nothing in the picture cache after it was drawn');
 
 // The panel is the picture's shape, not the slot's. A 16:9 render in a square
@@ -204,50 +179,13 @@ const docs = await page.evaluate(() =>
 if (docs === 0) {
   console.log('no documents in this repository, so the rendered page is not checked here');
 } else {
-  const doc = await page.evaluate(() => {
-    const app = window.__sanity.app;
-    const f = [...app.scene.files.values()]
-      .filter((x) => x.node.media?.kind === 'document')
-      .sort((a, b) => b.node.w * b.node.h - a.node.w * a.node.h)[0];
-    app.cam.fit(f.node.x, f.node.y, f.node.x + f.node.w, f.node.y + f.node.h, 0.02);
-    app.invalidate();
-    const [sx, sy] = app.cam.worldToScreen(f.node.x, f.node.y);
-    const [ex, ey] = app.cam.worldToScreen(f.node.x + f.node.w, f.node.y + f.node.h);
-    return {
-      path: f.node.path,
-      pages: f.node.media.pages,
-      x: Math.round(sx), y: Math.round(sy), w: Math.round(ex - sx), h: Math.round(ey - sy),
-    };
-  });
-  await page.waitForTimeout(2500);
-  await settled(page);
-  await frameOnScreen(page);
-  const b2 = await canvasBox(page);
-  const png2 = decodePng(
-    await page.screenshot({
-      type: 'png',
-      clip: {
-        x: b2.x + doc.x + 4,
-        y: b2.y + doc.y + 18,
-        width: Math.max(8, doc.w - 8),
-        height: Math.max(8, doc.h - 24),
-      },
-    }),
-  );
-  const seen2 = new Map();
-  for (let i = 0; i < png2.data.length; i += 4) {
-    const key = (png2.data[i] << 16) | (png2.data[i + 1] << 8) | png2.data[i + 2];
-    seen2.set(key, (seen2.get(key) ?? 0) + 1);
-  }
-  let top2 = 0;
-  for (const c of seen2.values()) top2 = Math.max(top2, c);
-  const ink2 = 1 - top2 / (png2.width * png2.height);
+  const doc = await frameLargest('document');
   console.log(
-    `${docs} documents · ${doc.path.split('/').pop()} (${doc.pages} page) in a ` +
-      `${doc.w}x${doc.h} panel: ${(ink2 * 100).toFixed(1)}% drawn, ${seen2.size} colours`,
+    `${docs} documents · ${doc.path.split('/').pop()} (${doc.media.pages} page) in a ` +
+      `${doc.w}x${doc.h} panel: ${(doc.ink * 100).toFixed(1)}% drawn, ${doc.colours} colours`,
   );
-  if (ink2 < 0.03 || seen2.size < 20) {
-    fail(`the document's first page is not on its panel: ${(ink2 * 100).toFixed(1)}% drawn, ${seen2.size} colours`);
+  if (doc.ink < 0.03 || doc.colours < 20) {
+    fail(`the document's first page is not on its panel: ${(doc.ink * 100).toFixed(1)}% drawn, ${doc.colours} colours`);
   }
 }
 

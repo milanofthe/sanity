@@ -10,7 +10,7 @@
 // checked is what reaches the screen.
 
 import { decodePng } from './png.mjs';
-import { launch, base, src, frameOnScreen, pixelDiff, settled } from './browser.mjs';
+import { frameOnScreen, launch, loadApp, pixelDiff, settled } from './browser.mjs';
 
 const browser = await launch();
 const page = await browser.newPage({ viewport: { width: 900, height: 600 }, deviceScaleFactor: 1 });
@@ -23,15 +23,7 @@ const fail = (msg) => {
 };
 
 // A fresh load: every panel settles in, staggered outward from the centre.
-await page.goto(`${base}/?${src}`, { waitUntil: 'load' });
-await page.waitForFunction(
-  () => {
-    const t = document.querySelector('footer')?.textContent ?? '';
-    return t.length > 0 && !t.includes('indexing');
-  },
-  null,
-  { timeout: 180000 },
-);
+await loadApp(page);
 
 // Two frames apart, while it should still be moving.
 const moving = await page.evaluate(async () => {
@@ -69,9 +61,9 @@ await page.waitForTimeout(300);
 await frameOnScreen(page);
 const still3 = await page.screenshot({ type: 'png' });
 const noise = Math.max(
-  pixelDiff(decodePng, still1, still2),
-  pixelDiff(decodePng, still2, still3),
-  pixelDiff(decodePng, still1, still3),
+  pixelDiff(decodePng(still1), decodePng(still2)),
+  pixelDiff(decodePng(still2), decodePng(still3)),
+  pixelDiff(decodePng(still1), decodePng(still3)),
 );
 // A quarter of a percent of the frame. An animation still running shows up as
 // tens of thousands of pixels, so this is nowhere near it.
@@ -106,7 +98,7 @@ await settled(page);
 await frameOnScreen(page);
 const done = await page.screenshot({ type: 'png' });
 
-const toEnd = during.map((f) => pixelDiff(decodePng, f, done));
+const toEnd = during.map((f) => pixelDiff(decodePng(f), decodePng(done)));
 console.log(`distance to the settled picture: ${toEnd.join(' -> ')}`);
 
 // Strictly decreasing, with a little slack for the sampling noise measured

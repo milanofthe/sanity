@@ -16,13 +16,7 @@
 // that reaches for `$lib` is unreachable from a unit test, and this one has
 // arithmetic worth testing.
 import { timing } from '../metrics.ts';
-
-export interface Rect {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
+import type { Rect } from './layout/treemap.ts';
 
 /**
  * A panel's settle animation.

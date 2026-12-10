@@ -2969,6 +2969,7 @@ dependencies = [
  "flate2",
  "hayro",
  "image",
+ "serde",
  "serde_json",
  "tree-sitter",
  "tree-sitter-bash",

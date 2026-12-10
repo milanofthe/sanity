@@ -36,14 +36,17 @@ const fail = (msg) => {
   failures++;
 };
 
+const view = () =>
+  page.evaluate(() => ({
+    cam: { x: window.__sanity.app.cam.x, y: window.__sanity.app.cam.y, zoom: window.__sanity.app.cam.zoom },
+    canvas: [document.querySelector('canvas').width, document.querySelector('canvas').height],
+    vw: window.__sanity.app.cam.vw,
+    dpr: window.__sanity.app.cam.dpr,
+    pxPerLine: window.__sanity.app.stats.pxPerLine,
+  }));
+
 // What the window looks like right now, to compare against.
-const before = await page.evaluate(() => ({
-  cam: { ...{ x: window.__sanity.app.cam.x, y: window.__sanity.app.cam.y, zoom: window.__sanity.app.cam.zoom } },
-  canvas: [document.querySelector('canvas').width, document.querySelector('canvas').height],
-  vw: window.__sanity.app.cam.vw,
-  dpr: window.__sanity.app.cam.dpr,
-  pxPerLine: window.__sanity.app.stats.pxPerLine,
-}));
+const before = await view();
 
 /** Render one and report what came out, without leaving the page. */
 const render = (region, width, height) =>
@@ -160,13 +163,7 @@ if (whole.drawnFrac < 0.2) {
 
 // The canvas is back the way it was: same size, same camera, and still drawing.
 await settled(page);
-const after = await page.evaluate(() => ({
-  cam: { x: window.__sanity.app.cam.x, y: window.__sanity.app.cam.y, zoom: window.__sanity.app.cam.zoom },
-  canvas: [document.querySelector('canvas').width, document.querySelector('canvas').height],
-  vw: window.__sanity.app.cam.vw,
-  dpr: window.__sanity.app.cam.dpr,
-  pxPerLine: window.__sanity.app.stats.pxPerLine,
-}));
+const after = await view();
 const same = (a, b) => Math.abs(a - b) < 1e-6;
 if (!same(before.cam.zoom, after.cam.zoom) || !same(before.cam.x, after.cam.x)) {
   fail(`the camera moved: ${JSON.stringify(before.cam)} became ${JSON.stringify(after.cam)}`);
