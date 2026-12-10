@@ -23,7 +23,7 @@ import {
 import { rank, type Ranked } from '$lib/canvas/search';
 import { flashAt, markAt } from '$lib/canvas/recency';
 import { countHits, type FileHits } from '$lib/canvas/content';
-import { readPalette, type Palette } from '$lib/theme';
+import { DATA_HUES, readPalette, type Palette } from '$lib/theme';
 
 export type { LodName };
 
@@ -426,7 +426,7 @@ export class CanvasApp {
     }
     this.uploaded = 0;
     const hues = branchHues(
-      source.projectFiles, this.layout.dirs.map((d) => d.path), this.pal.data.length,
+      source.projectFiles, this.layout.dirs.map((d) => d.path), DATA_HUES,
     );
     this.scene.setBranches(hues);
     this.onLayout?.({ root: this.layout.root, hues });

@@ -79,7 +79,7 @@ class UiState {
 	 * page is what says which document it is, and the rest is reading.
 	 */
 	expandDocuments = $state(storedFlag(EXPAND_KEY));
-	sidebar = $state(storedFlag(SIDEBAR_KEY, true));
+	sidebar = $state(storedFlag(SIDEBAR_KEY));
 
 	/**
 	 * Draws the canvas in the colours the document has now, at once; set by

@@ -24,6 +24,12 @@ const canvasWidth = () => page.evaluate(() => document.querySelector('canvas').g
 const landed = () => page.waitForFunction(() => !window.__sanity.app.cam.flying, null, { timeout: 10000 });
 
 await open('demo=pathsim');
+const full = await canvasWidth();
+report(await page.locator('.file-tree').count() === 0, 'the tree starts hidden, the canvas has the window');
+await page.locator('header button[aria-pressed]').click();
+await settled(page);
+const narrowed = await canvasWidth();
+report(await page.locator('.file-tree').count() === 1 && narrowed < full, `the toolbar button shows it, the canvas ${full} to ${narrowed} px wide`);
 
 const top = await page.evaluate(() => {
   const root = window.__sanity.app.layout.root;
@@ -35,14 +41,12 @@ const top = await page.evaluate(() => {
 const first = await rowPaths();
 report(first.length === top.rows, `the tree lists the ${top.rows} entries at the top of the project (${first.length})`);
 
-const wide = await canvasWidth();
-await page.locator('header button[aria-pressed]').click();
-await settled(page);
-const full = await canvasWidth();
-report(await page.locator('.file-tree').count() === 0 && full > wide, `the toolbar button hides it, the canvas ${wide} to ${full} px wide`);
 await page.mouse.click(900, 500);
 await page.keyboard.press('ControlOrMeta+b');
-report(await page.locator('.file-tree').count() === 1, 'Cmd or Ctrl and B brings it back');
+await settled(page);
+report(await page.locator('.file-tree').count() === 0 && (await canvasWidth()) === full, 'Cmd or Ctrl and B hides it and gives the canvas the window back');
+await page.keyboard.press('ControlOrMeta+b');
+report(await page.locator('.file-tree').count() === 1, 'and brings it back');
 await settled(page);
 
 await row(top.name).locator('.fold').click();
@@ -115,6 +119,7 @@ const back = await page.evaluate(() => window.__sanity.app.layout.files.length);
 report(back === top.whole, `the first crumb goes back to the whole project, ${back} of ${top.whole} files`);
 
 await open(LARGE);
+report(await page.locator('.file-tree').count() === 1, 'the tree is still shown after a reload');
 const large = await page.evaluate(async () => {
   const app = window.__sanity.app;
   const flush = async () => {
