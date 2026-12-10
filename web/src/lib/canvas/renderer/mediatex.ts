@@ -230,6 +230,10 @@ function translucent(bitmap: ImageBitmap): boolean {
   }
 }
 
+function textureBytes(w: number, h: number): number {
+  return w * h * 4 * 1.34;
+}
+
 /** And down, for a ceiling: rounding a budget *up* to the next power of two
  *  doubles the area it was supposed to cap, which put 84 MB in a 64 MB
  *  cache. */
@@ -402,18 +406,19 @@ export class MediaTextures {
    * source as it is: there is nothing sharper to make.
    */
   wantExact(path: string, pxW: number, pxH: number, sourceW = Infinity): Drawable | null {
-    this.askedNow++;
     const w = Math.max(1, Math.round(pxW));
     const h = Math.max(1, Math.round(pxH));
     const slot = this.slots.get(path);
-    if (slot) {
+    if (slot && ((slot.exact && slot.w === w && slot.h === h) || (slot.native && slot.w <= w))) {
+      this.askedNow++;
       slot.seen = this.clock;
-      if (slot.exact && slot.w === w && slot.h === h) return slot;
-      if (slot.native && slot.w <= w) return slot;
+      return slot;
     }
-    if (!this.resampler || w > this.maxSource || h > this.maxSource) {
+    if (!this.resampler || w > this.maxSource || h > this.maxSource || textureBytes(w, h) > this.share()) {
       return this.want(path, pxW, pxW / pxH, sourceW);
     }
+    this.askedNow++;
+    if (slot) slot.seen = this.clock;
     if (this.failed.has(path)) return slot ?? null;
     // Already being made at this width: asking again would make it twice,
     // and fade in twice.
@@ -441,15 +446,17 @@ export class MediaTextures {
     return Math.max(this.floor, BUDGET_BYTES_PER_PIXEL * px);
   }
 
+  private share(): number {
+    return this.budget() / Math.max(this.askedBefore, this.askedNow, 1);
+  }
+
   private cap(aspect: number): number {
-    const sharing = Math.max(this.askedBefore, this.askedNow, 1);
-    const share = this.budget() / sharing;
     // Four bytes a pixel and a third again for the mip chain, at this
     // picture's proportion: a level is a width, and a 2:1 render costs half
     // what a square one does at the same width. Assuming square overshot the
     // budget by seven percent on a project of wide plots.
     const a = Math.max(0.1, Math.min(10, aspect));
-    return levelUnder(Math.sqrt((share * a) / 5.36));
+    return levelUnder(Math.sqrt((this.share() * a) / textureBytes(1, 1)));
   }
 
   /**
@@ -699,7 +706,7 @@ export class MediaTextures {
   ): void {
     const old = this.slots.get(path);
     // Four bytes a pixel, and a third again for the chain.
-    const bytes = Math.round(w * h * 4 * 1.34);
+    const bytes = textureBytes(w, h);
     let prev: WebGLTexture | null = null;
     let prevBytes = 0;
     if (old) {
@@ -766,7 +773,7 @@ export class MediaTextures {
       const up = performance.now();
       const tex = this.uploadSource(px);
       if (!this.slots.has(path)) this.probed.set(path, px.clear > TRANSLUCENT_SHARE);
-      src = { tex, w: px.w, h: px.h, bytes: Math.round(px.w * px.h * 4 * 1.34) };
+      src = { tex, w: px.w, h: px.h, bytes: textureBytes(px.w, px.h) };
       this.keepSource(path, src);
       const took = performance.now() - up;
       this.uploadMs += took;

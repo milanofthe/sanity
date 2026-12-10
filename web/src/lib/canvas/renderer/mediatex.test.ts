@@ -2,7 +2,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { levelAt, levelUnder } from './mediatex.ts';
+import { levelAt, levelUnder, MediaTextures } from './mediatex.ts';
 
 // What a panel of a given width on screen is fetched at. Rounding up meant a
 // panel one pixel past a power of two paid for four times the texture it could
@@ -48,4 +48,54 @@ test('a budget share becomes a level that fits inside it', () => {
   const level = levelUnder(Math.sqrt(perPicture / 5.36));
   assert.equal(level, 512);
   assert.ok(level * level * 5.36 < perPicture * 1.1);
+});
+
+const pagesAsked = (screen: { w: number; h: number }) => {
+  const asked = new Map<string, number>();
+  const gl = {
+    getParameter: () => 8192,
+    drawingBufferWidth: screen.w,
+    drawingBufferHeight: screen.h,
+  } as unknown as WebGL2RenderingContext;
+  const media = new MediaTextures(
+    gl,
+    async (path, width) => {
+      asked.set(path, width);
+      return null;
+    },
+    () => {},
+    undefined,
+    { resample: () => ({}) as WebGLTexture },
+  );
+  return { media, asked };
+};
+
+test('a page at rest is asked for at the pixels it covers on screen', async () => {
+  const { media, asked } = pagesAsked({ w: 2800, h: 1800 });
+  media.tick();
+  media.wantExact('slides.pdf#0', 1501, 844);
+  await media.settled();
+  assert.deepEqual([...asked], [['slides.pdf#0', 1501]]);
+  media.dispose();
+});
+
+test('pages on screen together are asked for inside the budget', async () => {
+  const screen = { w: 2800, h: 1800 };
+  const budget = Math.max(64 * 1024 * 1024, 16 * screen.w * screen.h);
+  const { media, asked } = pagesAsked(screen);
+  const page = { w: 2745, h: 1544 };
+  for (const pages of [1, 2, 4, 12]) {
+    asked.clear();
+    for (let frame = 0; frame < 2; frame++) {
+      media.tick();
+      for (let p = 0; p < pages; p++) media.wantExact(`${pages}.pdf#${p}`, page.w, page.h);
+    }
+    await media.settled();
+    let bytes = 0;
+    for (const width of asked.values()) bytes += width * ((width * page.h) / page.w) * 5.36;
+    assert.equal(asked.size, pages);
+    assert.ok(bytes <= budget, `${pages} pages ask for ${(bytes / 1048576).toFixed(1)} MB`);
+    if (pages === 1) assert.deepEqual([...asked.values()], [page.w]);
+  }
+  media.dispose();
 });

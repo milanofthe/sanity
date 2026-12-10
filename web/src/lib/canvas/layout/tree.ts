@@ -8,7 +8,7 @@ import { columns as colBounds, metrics } from '../../metrics.ts';
 import {
   COLUMN_GUTTER, columnsWorth, fillSlot, MAX_COLUMNS, MAX_PANEL_COLS, MIN_PANEL_COLS, numberColsFor,
   panelArea as panelArea_, panelGeometry,
-  mediaGeometry, stubArea, stubGeometry, type PanelGeometry,
+  mediaBox, mediaGeometry, stubArea, stubGeometry, type PanelGeometry,
   SMALL_FILE_LINES,
 } from './panel.ts';
 import { visualRowsCached, widthCovering } from './wrap.ts';
@@ -141,7 +141,7 @@ export interface MediaSize {
 
 /** Space between two pages of an expanded document, as a share of a page's
  *  width. */
-export const PAGE_GAP = 0.05;
+const PAGE_GAP = 0.05;
 
 /**
  * Columns and rows of an expanded document's pages.
@@ -158,8 +158,7 @@ export function pageGrid(pages: number, pageAspect: number): { cols: number; row
   for (let cols = 1; cols <= n; cols++) {
     const rows = Math.ceil(n / cols);
     if ((rows - 1) * cols >= n) continue;
-    const w = cols + (cols - 1) * PAGE_GAP;
-    const h = rows / pageAspect + (rows - 1) * PAGE_GAP;
+    const { w, h } = sheetExtent(cols, rows, 1, 1 / pageAspect);
     const e = Math.abs(Math.log(w / h / 1.6));
     if (e < err) {
       err = e;
@@ -169,28 +168,35 @@ export function pageGrid(pages: number, pageAspect: number): { cols: number; row
   return best;
 }
 
+function sheetExtent(cols: number, rows: number, pageW: number, pageH: number) {
+  const gap = PAGE_GAP * pageW;
+  return { gap, w: cols * pageW + (cols - 1) * gap, h: rows * pageH + (rows - 1) * gap };
+}
+
+export function pageSheet(pages: number, pageW: number, pageH: number) {
+  const { cols, rows } = pageGrid(pages, pageW / pageH);
+  return { cols, rows, ...sheetExtent(cols, rows, pageW, pageH) };
+}
+
+export function showsAllPages(m: MediaSize): boolean {
+  return m.kind === 'document' && m.expanded === true && m.pages > 1;
+}
+
 /** The panel a picture asks for. Deterministic, so the fitting pass and the
  *  placement can both ask without storing it. */
 export function mediaWant(m: MediaSize): PanelGeometry {
-  const shape = mediaShape(m);
-  return mediaGeometry(shape.aspect, shape.pixels);
+  const content = mediaContent(m);
+  return mediaGeometry(content.w, content.h);
 }
 
 /** Preferred proportion of a picture's panel, and how much canvas it is
  *  worth. A document with no page size of its own is treated as A4. */
-export function mediaShape(m: MediaSize): { aspect: number; pixels: number } {
+export function mediaContent(m: MediaSize): { w: number; h: number } {
   const w = m.w > 0 ? m.w : 595;
   const h = m.h > 0 ? m.h : 842;
   const pages = m.kind === 'document' ? Math.max(1, m.pages) : 1;
-  // The same area either way, a page's worth per page: expanding a document
-  // changes what its panel shows, not how much of the canvas it is worth.
-  if (m.kind === 'document' && m.expanded && pages > 1) {
-    const { cols, rows } = pageGrid(pages, w / h);
-    const gw = cols * w + (cols - 1) * PAGE_GAP * w;
-    const gh = rows * h + (rows - 1) * PAGE_GAP * w;
-    return { aspect: gw / gh, pixels: w * h * pages };
-  }
-  return { aspect: w / h, pixels: w * h * pages };
+  const page = mediaBox(w / h, w * h * pages);
+  return showsAllPages(m) ? pageSheet(pages, page.w, page.h) : page;
 }
 
 export interface FileNode {
@@ -427,9 +433,9 @@ function buildTree(entries: FileEntry[]): DirNode {
     // A picture is not a stub and not text: it has a size of its own, and a
     // shape the layout is free to bend, since the picture is fitted into
     // whatever panel it ends up with.
-    const shape = e.media && !e.stub ? mediaShape(e.media) : null;
+    const shape = e.media && !e.stub ? mediaContent(e.media) : null;
     const geom = shape
-      ? mediaGeometry(shape.aspect, shape.pixels)
+      ? mediaGeometry(shape.w, shape.h)
       : e.stub
         ? stubGeometry()
         : panelGeometry(lineCols, e.maxCols);
@@ -445,7 +451,7 @@ function buildTree(entries: FileEntry[]): DirNode {
         // keeps the unused part of a slot small.
         maxAspect: Math.min(
           MEDIA_ASPECT_CAP,
-          Math.max(1.3, mediaShape(e.media!).aspect * 1.2),
+          Math.max(1.3, (shape.w / shape.h) * 1.2),
         ),
       }
       : e.stub
