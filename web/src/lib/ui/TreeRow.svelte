@@ -12,6 +12,7 @@
 		last = false,
 		open = null,
 		ink = null,
+		line = null,
 		faint = false,
 		action,
 		onclick,
@@ -24,6 +25,7 @@
 		last?: boolean;
 		open?: boolean | null;
 		ink?: string | null;
+		line?: string | null;
 		faint?: boolean;
 		action?: { text: string; label: string };
 		onclick?: () => void;
@@ -77,7 +79,7 @@
 		<div
 			class="group"
 			role="group"
-			style:--tree-line={ink}
+			style:--tree-line={line}
 			transition:slide={{ duration: tokenValue('--dur-2'), easing: cubicOut }}
 		>
 			{@render children()}

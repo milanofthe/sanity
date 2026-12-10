@@ -2,7 +2,9 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { atLuminance, bandColour, dirColours, luminance, mixToward, pack, rgb } from './colour.ts';
+import {
+  atLuminance, bandColour, dirColours, dirNameColour, luminance, mixToward, pack, rgb,
+} from './colour.ts';
 
 const CHARCOAL = 0x1e2124;
 const NEAR_WHITE = 0xf4f5f6;
@@ -128,7 +130,7 @@ const DIR_PALETTE = {
   data: [0x6699cc, 0xc594c5, 0x99c794, 0xf9ae58, 0x65737e, 0xec5f67],
   dirTint: 0.55,
   dirWash: 0.1,
-  surface: { dirBg: CHARCOAL, borderStrong: 0x4f5b66 },
+  surface: { dirBg: CHARCOAL, borderStrong: 0x4f5b66, ink: 0xd8dee9 },
 };
 
 test('a branch frame takes its hue where the theme colours frames', () => {
@@ -145,4 +147,35 @@ test('the trunk, and every frame of a theme without frame tint, stay uncoloured'
   const plain = dirColours({ ...DIR_PALETTE, dirTint: 0 }, 2, 1);
   assert.equal(plain.coloured, false);
   assert.equal(plain.edge, DIR_PALETTE.surface.borderStrong);
+});
+
+const HALF_STEP = 0.5 / 255;
+const hueRoundingDeg = (chroma: number) => (4 * 60 * HALF_STEP) / chroma;
+
+const hueOf = (hex: number) => {
+  const [r, g, b] = rgb(hex);
+  const max = Math.max(r, g, b);
+  const c = max - Math.min(r, g, b);
+  const h = max === r ? ((g - b) / c + 6) % 6 : max === g ? (b - r) / c + 2 : (r - g) / c + 4;
+  return { deg: 60 * h, chroma: c };
+};
+
+test('a directory name is its frame hue at the luminance of the text', () => {
+  for (const ink of [0xd8dee9, 0x343d46]) {
+    const pal = { ...DIR_PALETTE, surface: { ...DIR_PALETTE.surface, ink } };
+    for (let hue = 0; hue < pal.data.length; hue++) {
+      const name = dirNameColour(pal, hue);
+      assert.notEqual(name, null);
+      assert.ok(Math.abs(luminance(name!) - luminance(ink)) <= HALF_STEP, `hue ${hue} on ${ink.toString(16)}`);
+      const a = hueOf(dirColours(pal, hue, 0).edge);
+      const b = hueOf(name!);
+      const off = Math.abs(((a.deg - b.deg + 540) % 360) - 180);
+      assert.ok(off <= hueRoundingDeg(a.chroma) + hueRoundingDeg(b.chroma), `hue ${hue}: ${a.deg} against ${b.deg}`);
+    }
+  }
+});
+
+test('a directory without a coloured frame keeps the text colour', () => {
+  assert.equal(dirNameColour(DIR_PALETTE, -1), null);
+  assert.equal(dirNameColour({ ...DIR_PALETTE, dirTint: 0 }, 2), null);
 });

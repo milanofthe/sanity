@@ -1,7 +1,7 @@
 <script lang="ts">
 	import TreeRow from '$lib/ui/TreeRow.svelte';
 	import { crumbsTo, draggedWidth, settledWidth, treeChildren, type TreeEntry } from '$lib/filetree';
-	import { dirColours } from '$lib/canvas/colour';
+	import { dirColours, dirNameColour } from '$lib/canvas/colour';
 	import { css, readPalette, tokenValue, type ThemeId } from '$lib/theme';
 	import type { LaidOutTree } from '$lib/canvas/app';
 	import type { DirNode } from '$lib/canvas/layout/tree';
@@ -86,10 +86,12 @@
 		open = next;
 	}
 
-	function ink(e: TreeEntry): string | null {
-		if (!e.dir) return null;
-		const c = dirColours(palette, tree?.hues.get(e.path) ?? -1, e.layoutDepth);
-		return c.coloured ? css(c.edge) : null;
+	function colours(e: TreeEntry): { ink: string | null; line: string | null } {
+		if (!e.dir) return { ink: null, line: null };
+		const hue = tree?.hues.get(e.path) ?? -1;
+		const frame = dirColours(palette, hue, e.layoutDepth);
+		const name = dirNameColour(palette, hue);
+		return { ink: name === null ? null : css(name), line: frame.coloured ? css(frame.edge) : null };
 	}
 </script>
 
@@ -97,12 +99,14 @@
 	{@const entries = treeChildren(dir)}
 	{#each entries as e, i (e.path)}
 		{@const sub = e.dir}
+		{@const c = colours(e)}
 		<TreeRow
 			label={e.name}
 			{level}
 			last={i === entries.length - 1}
 			open={sub ? open.has(e.path) : null}
-			ink={ink(e)}
+			ink={c.ink}
+			line={c.line}
 			faint={e.stub}
 			action={sub ? { text: 'root', label: `Draw ${e.name} as the root` } : undefined}
 			onclick={() => onfly?.(e.path, sub !== null)}

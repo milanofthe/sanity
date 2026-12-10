@@ -240,14 +240,17 @@ await row(top.name).locator('.fold').click();
 await page.emulateMedia({ reducedMotion: 'no-preference' });
 await rowsBecome(top.rows);
 
+await row(top.name).locator('.fold').click();
+await rowsBecome(top.rows + top.own);
 const inks = await page.evaluate(async (path) => {
   const url = (part) => performance.getEntriesByType('resource').map((e) => e.name).find((n) => n.includes(part));
-  const { dirColours } = await import(url('canvas/colour'));
+  const { dirColours, dirNameColour } = await import(url('canvas/colour'));
   const { css, readPalette } = await import(url('lib/theme'));
   const { ui } = await import(url('state/ui.svelte'));
   const app = window.__sanity.app;
   const dir = app.layout.dirs.find((d) => d.path === path);
   const row = [...document.querySelectorAll('.file-tree .tree-row')].find((r) => r.querySelector('.name').title === dir.name);
+  const child = row.parentElement.querySelector(':scope > [role=group] > [role=treeitem]');
   const file = document.querySelector('.file-tree [role=treeitem]:not([aria-expanded]) > .tree-row');
   const toRgb = (hex) => {
     const probe = document.createElement('i');
@@ -260,11 +263,17 @@ const inks = await page.evaluate(async (path) => {
   const read = async (theme) => {
     ui.setTheme(theme);
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-    const c = dirColours(readPalette(), app.scene.branch.get(path), dir.depth);
+    const pal = readPalette();
+    const hue = app.scene.branch.get(path);
+    const frame = dirColours(pal, hue, dir.depth);
+    const name = dirNameColour(pal, hue);
     return {
-      coloured: c.coloured,
-      want: c.coloured ? toRgb(css(c.edge)) : getComputedStyle(row).color,
+      coloured: frame.coloured,
+      want: name !== null ? toRgb(css(name)) : getComputedStyle(row).color,
       got: getComputedStyle(row.querySelector('.name')).color,
+      frame: toRgb(css(frame.edge)),
+      line: getComputedStyle(child, '::before').borderLeftColor,
+      guide: toRgb(getComputedStyle(row).getPropertyValue('--tree-guide')),
       file: getComputedStyle(file.querySelector('.name')).color,
       text: getComputedStyle(file).color,
     };
@@ -274,13 +283,19 @@ const inks = await page.evaluate(async (path) => {
   ui.setTheme('mariana');
   return { tinted, plain };
 }, top.dir);
+await row(top.name).locator('.fold').click();
+await rowsBecome(top.rows);
 report(
   inks.tinted.coloured && inks.tinted.got === inks.tinted.want && inks.tinted.file === inks.tinted.text,
-  `in mariana ${top.dir} is written in its frame colour, ${inks.tinted.got}, a file in the text colour`,
+  `in mariana ${top.dir} is written in its frame hue at the text's luminance, ${inks.tinted.got}, a file in the text colour`,
 );
 report(
-  !inks.plain.coloured && inks.plain.got === inks.plain.want,
-  `in sanity, which colours no frames, it is written in the text colour, ${inks.plain.got}`,
+  inks.tinted.line === inks.tinted.frame && inks.tinted.line !== inks.tinted.got,
+  `and its connector lines are in the frame colour itself, ${inks.tinted.line}`,
+);
+report(
+  !inks.plain.coloured && inks.plain.got === inks.plain.want && inks.plain.line === inks.plain.guide,
+  `in sanity, which colours no frames, it is written in the text colour, ${inks.plain.got}, its lines in the guide colour`,
 );
 
 const aria = await page.evaluate(() => {

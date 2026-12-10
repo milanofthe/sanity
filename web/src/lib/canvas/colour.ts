@@ -131,7 +131,7 @@ export interface DirPalette {
   data: number[];
   dirTint: number;
   dirWash: number;
-  surface: { dirBg: number; borderStrong: number };
+  surface: { dirBg: number; borderStrong: number; ink: number };
 }
 
 /**
@@ -152,4 +152,9 @@ export function dirColours(
     edge: hue >= 0 ? mixToward(pal.surface.borderStrong, colour, pal.dirTint) : colour,
     coloured: hue >= 0 && pal.dirTint > 0,
   };
+}
+
+export function dirNameColour(pal: DirPalette, hue: number): number | null {
+  const { edge, coloured } = dirColours(pal, hue, 0);
+  return coloured ? atLuminance(edge, luminance(pal.surface.ink)) : null;
 }
