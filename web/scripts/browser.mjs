@@ -283,6 +283,26 @@ export async function frameOnScreen(page) {
   await page.waitForTimeout(40);
 }
 
+export function frameLine(s) {
+  const f = s.scene;
+  const ms = (x) => x.toFixed(1);
+  return (
+    `frame gap ${ms(s.gapMs)} | upload ${s.uploads} in ${ms(s.uploadMs)} | advance ${ms(s.advanceMs)}`
+    + ` | draw ${ms(f.cpuMs)} | tiles ${f.tiles} in ${ms(f.tileMs)} | rest ${ms(f.restMs)}`
+    + ` | detail ${f.detailWrites} in ${ms(f.streamMs)} | pictures ${ms(s.pictureMs)}`
+    + ` | ${f.far ? 'far' : 'live'} level ${f.tileLevel} | ${f.rectQuads} rects`
+  );
+}
+
+export async function streamFrames(page, print = true) {
+  const frames = [];
+  await page.exposeFunction('__frame', (s) => {
+    frames.push(s);
+    if (print) console.log(frameLine(s));
+  });
+  return frames;
+}
+
 /** Number of pixels that differ between two PNG screenshots. */
 /**
  * Where the canvas sits in the window, in CSS pixels.

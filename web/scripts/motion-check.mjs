@@ -9,7 +9,7 @@
 // left on the main thread is an upload of those, a few milliseconds at most.
 //
 // Run it in the engine that matters: SANITY_ENGINE=webkit.
-import { launch, openDemo, settled, withPageHelpers } from './browser.mjs';
+import { launch, openDemo, settled, streamFrames, withPageHelpers } from './browser.mjs';
 
 /** Frames of the 240 that may take longer than 25 ms, and the longest a
  *  single upload may take. Measured in WebKit: 4 and 4 ms; in Chromium: 0
@@ -20,6 +20,7 @@ const WORST_UPLOAD_MS = 12;
 const browser = await launch();
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: 2 });
 await withPageHelpers(page);
+await streamFrames(page);
 await openDemo(page, 'pathsim');
 await settled(page);
 
@@ -34,6 +35,7 @@ const r = await page.evaluate(async () => {
   // being measured.
   media.worstUpload = 0;
   const gaps = [];
+  let drawn = app.drawn;
   let last = performance.now();
   for (let i = 0; i < 240; i++) {
     const t = i / 240;
@@ -45,6 +47,10 @@ const r = await page.evaluate(async () => {
     const now = performance.now();
     gaps.push(now - last);
     last = now;
+    if (app.drawn !== drawn) {
+      drawn = app.drawn;
+      window.__frame(app.stats);
+    }
     // Stop and go: a pause after every ten frames, long enough for loading
     // to start, which is what the next movement then lands on.
     if (i % 10 === 9) {
