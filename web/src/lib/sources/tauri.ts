@@ -244,16 +244,10 @@ const COLLECT_MS = 50;
 const RELAYOUT_MS = 400;
 const RELAYOUT_SHARE = 6;
 
-/** A reply of `scan_next`: rows, dropped paths, progress and payloads. */
-function readScanBatch(reply: ArrayBuffer): {
-  rows: ScanFile[]; dropped: string[]; read: number; total: number; done: boolean;
-  watchError?: string; parts: [string, ArrayBuffer][];
-} {
+/** A reply of `scan_next` or `history_step`: a JSON header, then the payloads. */
+function readReply<H>(reply: ArrayBuffer): H & { parts: [string, ArrayBuffer][] } {
   const headerLen = new DataView(reply).getUint32(0, true);
-  const header = JSON.parse(new TextDecoder().decode(new Uint8Array(reply, 4, headerLen))) as {
-    rows: ScanFile[]; dropped: string[]; read: number; total: number; done: boolean;
-    watchError?: string;
-  };
+  const header = JSON.parse(new TextDecoder().decode(new Uint8Array(reply, 4, headerLen))) as H;
   return { ...header, parts: [...unpack(reply.slice(4 + headerLen))] };
 }
 
@@ -281,7 +275,9 @@ export async function fillRepo(app: CanvasApp): Promise<boolean> {
   let cost = 0;
   let relayout = false;
   for (;;) {
-    const batch = readScanBatch(await invoke<ArrayBuffer>('scan_next'));
+    const batch = readReply<{
+      rows: ScanFile[]; dropped: string[]; read: number; total: number; done: boolean; watchError?: string;
+    }>(await invoke<ArrayBuffer>('scan_next'));
     if (mine !== filling || !scan) return false;
     const rows = new Map(scan.files.map((f) => [f.path, f]));
     for (const row of batch.rows) {
@@ -797,16 +793,6 @@ export async function loadHistory(): Promise<void> {
   text.at = null;
 }
 
-/** A reply of `history_step`: rows, removed paths and payloads. */
-function readStep(reply: ArrayBuffer): { rows: ScanFile[]; removed: string[]; parts: [string, ArrayBuffer][] } {
-  const headerLen = new DataView(reply).getUint32(0, true);
-  const header = JSON.parse(new TextDecoder().decode(new Uint8Array(reply, 4, headerLen))) as {
-    rows: ScanFile[];
-    removed: string[];
-  };
-  return { ...header, parts: [...unpack(reply.slice(4 + headerLen))] };
-}
-
 /**
  * Send the ticker to commit `index`, -1 for the working tree.
  *
@@ -838,7 +824,7 @@ async function stepTo(app: CanvasApp, index: number, fit = true): Promise<void> 
   if (!scan) return;
   const from = history.at >= 0 ? history.commits[history.at].sha : null;
   const to = index >= 0 ? history.commits[index].sha : null;
-  const header = readStep(await answered(invoke<ArrayBuffer>('history_step', { from, to }), 'history_step'));
+  const header = readReply<{ rows: ScanFile[]; removed: string[] }>(await answered(invoke<ArrayBuffer>('history_step', { from, to }), 'history_step'));
   // Into the history from the working tree as it was scanned.
   const rows = (shownRows ??= new Map(scan.files.map((f) => [f.path, f])));
 

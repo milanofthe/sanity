@@ -3,8 +3,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  branchHues, labelAlpha, labelAt, placeLabels, type Box, type ScreenDir,
+  branchHues, labelAlpha, labelAt, placeLabels, type ScreenDir,
 } from './dirlabels.ts';
+import type { Rect } from './layout/treemap.ts';
 import type { DirNode } from './layout/tree.ts';
 
 const OPTS = { vw: 1400, vh: 900, advance: 0.6, dpr: 2 };
@@ -13,7 +14,7 @@ const dir = (path: string, depth: number, x: number, y: number, w: number, h: nu
   path, name: path.split('/').pop()!, depth, x, y, w, h,
 });
 
-const apart = (a: Box, b: Box) =>
+const apart = (a: Rect, b: Rect) =>
   a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
 
 test('a directory is named once it is large enough, and more so the larger', () => {

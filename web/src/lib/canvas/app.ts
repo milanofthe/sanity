@@ -236,6 +236,7 @@ export class CanvasApp {
   onContextMenu: ((at: { x: number; y: number; path: string | null }) => void) | null = null;
 
   private fill = 0;
+  layoutRun = { passes: 0, ms: 0 };
   private frameMs = 16.7;
   stats: CanvasStats = {
     files: 0, totalLines: 0, visibleFiles: 0, lod: 'structure', pxPerLine: 0,
@@ -363,28 +364,8 @@ export class CanvasApp {
       filling,
     );
     this.nodeByPath = new Map(this.layout.files.map((f) => [f.path, f]));
-    const st = statsOf(this.layout);
-    this.fill = st.fill;
-    // Logged rather than hidden: fill, overlaps and off-grid edges are the
-    // three numbers that say whether the layout is doing its job, and they
-    // are what scripts/layout-check.mjs asserts on.
-    console.log(
-      `layout${this.layout.continued ? ' (continued)' : ''}: fill ${(st.fill * 100).toFixed(1)}% · aspect ${st.aspect.toFixed(2)} · ` +
-      `${st.dirCount} dirs · misfits ${st.misfits} · unusable ${st.unusable} · ` +
-      `overflowing ${st.overflowing} · hidden ${st.hiddenStubs} · ` +
-      `escapes ${st.escapes} · ` +
-      `overlaps ${st.overlaps} · ` +
-      `offgrid ${st.offGrid} · mean aspect ${st.meanAspect.toFixed(2)} · ` +
-      `mean cols ${st.meanCols.toFixed(1)} · ` +
-      `bloat p95 ${st.bloatP95.toFixed(2)} · bloat max ${st.bloatMax.toFixed(2)} · ` +
-      `short share ${st.shortShare.toFixed(2)} · breaks ${st.breaks.toFixed(1)} · ` +
-      `inflation ${st.inflation.toFixed(2)} · ` +
-      `passes ${passesUsed} · ${(performance.now() - t0).toFixed(0)} ms` +
-      (st.overlaps > 0
-        ? ` · worst ${st.worstOverlap.path} ${st.worstOverlap.children} kids in ` +
-          `${st.worstOverlap.cellsW}x${st.worstOverlap.cellsH} cells`
-        : ''),
-    );
+    this.fill = statsOf(this.layout).fill;
+    this.layoutRun = { passes: passesUsed, ms: performance.now() - t0 };
 
     if (reuse && this.scene) {
       // Only the panels whose texture content actually changed come back, and
@@ -1287,22 +1268,9 @@ export class CanvasApp {
     const width = Math.max(64, Math.round(rw * scale));
     const height = Math.max(64, Math.round(rh * scale));
 
-    const keep = { x: this.cam.x, y: this.cam.y, zoom: this.cam.zoom };
-    // The loop that would let a held arrival go is about to stop, and the
-    // export waits for the panels to settle.
-    this.scene.holdAppear = false;
-    cancelAnimationFrame(this.raf);
-    this.running = false;
+    const keep = this.takeOver(this.scene, width, height);
 
     try {
-      this.canvas.width = width;
-      this.canvas.height = height;
-      this.cam.vw = width;
-      this.cam.vh = height;
-      // One world unit per image pixel at zoom 1, so the atlas is asked for
-      // the level this size of text actually needs.
-      this.cam.dpr = 1;
-      this.cam.stop();
       this.cam.zoom = scale;
       this.cam.x = cx;
       this.cam.y = cy;
@@ -1383,20 +1351,29 @@ export class CanvasApp {
    */
   beginCapture(width: number, height: number): HTMLCanvasElement {
     if (!this.scene || !this.layout) throw new Error('nothing to render');
-    this.captureKeep = { x: this.cam.x, y: this.cam.y, zoom: this.cam.zoom };
-    this.scene.holdAppear = false;
-    cancelAnimationFrame(this.raf);
-    this.running = false;
+    this.captureKeep = this.takeOver(this.scene, width, height);
     this.capturing = true;
     holdClock();
+    this.cam.fit(...this.layout.bounds);
+    return this.canvas;
+  }
+
+  private takeOver(scene: Scene, width: number, height: number): { x: number; y: number; zoom: number } {
+    const keep = { x: this.cam.x, y: this.cam.y, zoom: this.cam.zoom };
+    // The loop that would let a held arrival go is about to stop, and the
+    // export waits for the panels to settle.
+    scene.holdAppear = false;
+    cancelAnimationFrame(this.raf);
+    this.running = false;
     this.canvas.width = width;
     this.canvas.height = height;
     this.cam.vw = width;
     this.cam.vh = height;
+    // One world unit per image pixel at zoom 1, so the atlas is asked for
+    // the level this size of text actually needs.
     this.cam.dpr = 1;
     this.cam.stop();
-    this.cam.fit(...this.layout.bounds);
-    return this.canvas;
+    return keep;
   }
 
   /**
@@ -1512,7 +1489,6 @@ export class CanvasApp {
             `p99 ${pct(xs, 0.99).toFixed(2)} max ${pct(xs, 1).toFixed(2)}`;
           const line =
             `bench over ${cpu.length} frames | cpu ms: ${fmt(cpu)} | frame ms: ${fmt(wall)}`;
-          console.log(line);
           resolve(line);
           return;
         }

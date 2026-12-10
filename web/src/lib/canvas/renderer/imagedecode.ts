@@ -13,6 +13,7 @@
 // scaled from, so it is crisp at any size.
 
 import { mediaPath } from '../mediakey.ts';
+import { drawPremultiplied } from './premultiply.ts';
 
 export interface Pixels {
   w: number;
@@ -130,17 +131,5 @@ function drawn(img: CanvasImageSource, w: number, h: number): Pixels | null {
   canvas.height = h;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) return null;
-  ctx.drawImage(img, 0, 0, w, h);
-  const data = ctx.getImageData(0, 0, w, h).data;
-  let clear = 0;
-  for (let i = 0; i < data.length; i += 4) {
-    const a = data[i + 3];
-    if (a < 128) clear++;
-    if (a === 255) continue;
-    const f = a / 255;
-    data[i] = data[i] * f + 0.5;
-    data[i + 1] = data[i + 1] * f + 0.5;
-    data[i + 2] = data[i + 2] * f + 0.5;
-  }
-  return { w, h, data: new Uint8Array(data.buffer, data.byteOffset, data.byteLength), clear: clear / (w * h) };
+  return drawPremultiplied(ctx, img, w, h);
 }

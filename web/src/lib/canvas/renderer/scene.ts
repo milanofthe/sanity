@@ -15,21 +15,22 @@ import { clock } from '$lib/canvas/clock';
 import { metrics, overview, timing } from '$lib/metrics';
 import {
   applyTo, fadeOut, finished, IDENTITY, same, settleIn, slideFrom, transformFor,
-  type PanelAnim, type Rect as PanelRect, type Transform,
+  type PanelAnim, type Transform,
 } from '$lib/canvas/anim';
+import type { Rect } from '$lib/canvas/layout/treemap';
 import { diffLines, seams, signatures, type Seam, type Signature } from '$lib/canvas/linediff';
 import { languageTint, lodWeights, spanBarHeight } from '$lib/canvas/lod';
 import { familyColours, FAMILY_COUNT, familyOf, familyTints } from '$lib/canvas/language';
 import { flashAt, markStep, recent } from '$lib/canvas/recency';
-import { bandColour, lerp, mixToward } from '$lib/canvas/colour';
-import { rgb, UiInk, type Palette } from '$lib/theme';
+import { bandColour, lerp, mixToward, rgb } from '$lib/canvas/colour';
+import { UiInk, type Palette } from '$lib/theme';
 import { Kind, LineState, spanCol, spanKind, spanLen, type FileData } from '$lib/canvas/data/wire';
 import {
   columnPitch, columnWidth, COLUMN_GUTTER, textIndent, textOriginX, textOriginY,
 } from '$lib/canvas/layout/panel';
 import { lineAtRow, visualRowsCached, wrapOffsets } from '$lib/canvas/layout/wrap';
 import { PAGE_GAP, pageGrid, type DirNode, type FileNode, type Layout, type MediaSize } from '$lib/canvas/layout/tree';
-import { BASELINE_RATIO, GlyphAtlas } from './glyphatlas';
+import { BASELINE_RATIO, GlyphAtlas, type AtlasLevel } from './glyphatlas';
 import { BASE_LEVEL, OverviewTextures, type Slot } from './codetex';
 import { MediaTextures } from './mediatex';
 import { isVector } from './imagedecode';
@@ -538,27 +539,44 @@ export class Scene {
     lc.zoom = 1;
     lc.x = cam.vw / 2;
     lc.y = cam.vh / 2;
-    this.setView(lc);
+    const h = c.h / cam.dpr;
+    // Texel on pixel, along the bottom edge.
+    this.bindScreenTexture(lc, c.tex, c.w, c.h, [0, 0, 1, 1], [0, cam.vh - h, c.w / cam.dpr, h]);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+
+  private bindScreenTexture(
+    cam: Camera,
+    tex: WebGLTexture,
+    texW: number,
+    texH: number,
+    uv: readonly [number, number, number, number],
+    rect: readonly [number, number, number, number],
+  ): void {
+    const { gl } = this;
+    this.useScreenImage(cam, 1);
+    gl.uniform2f(this.uImage.uTexPx, texW, texH);
+    gl.uniform4f(this.uImage.uUv, ...uv);
+    gl.uniform4f(this.uImage.uRect, ...rect);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    quadAttrib(gl, this.progImage, this.quad);
+  }
+
+  private useScreenImage(cam: Camera, exact: number): void {
+    const { gl } = this;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     this.viewW = gl.drawingBufferWidth;
     this.viewH = gl.drawingBufferHeight;
     gl.viewport(0, 0, this.viewW, this.viewH);
+    this.setView(cam);
     gl.useProgram(this.progImage);
     gl.uniformMatrix3fv(this.uImage.uView, false, this.view);
     this.pixelUniforms(this.uImage);
     gl.uniform1i(this.uImage.uTex, 0);
     gl.uniform2f(this.uImage.uViewport, this.viewW, this.viewH);
-    // Texel on pixel, along the bottom edge.
-    gl.uniform1f(this.uImage.uExact, 1);
-    gl.uniform2f(this.uImage.uTexPx, c.w, c.h);
+    gl.uniform1f(this.uImage.uExact, exact);
     gl.uniform1f(this.uImage.uFade, 1);
-    gl.uniform4f(this.uImage.uUv, 0, 0, 1, 1);
-    const h = c.h / cam.dpr;
-    gl.uniform4f(this.uImage.uRect, 0, cam.vh - h, c.w / cam.dpr, h);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, c.tex);
-    quadAttrib(gl, this.progImage, this.quad);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
   /** Ink per label slot: see `writeLabelInk`. */
   private labelInk = new Float32Array(16 * 3);
@@ -960,7 +978,7 @@ export class Scene {
         continue;
       }
 
-      const was: PanelRect = { x: f.node.x, y: f.node.y, w: f.node.w, h: f.node.h };
+      const was: Rect = { x: f.node.x, y: f.node.y, w: f.node.w, h: f.node.h };
       const before = f.node.geom;
       const moved = !same(was, node);
       f.anim = moved ? slideFrom(was, node) : null;
@@ -2834,25 +2852,8 @@ export class Scene {
       if (drewRest) this.renderRest(cam, (f) => live.has(f));
       const rr = this.rest!;
       this.tilesPending = stale || rr.dirty || (rr.lacking && rr.retries < TILE_RETRIES);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      this.viewW = gl.drawingBufferWidth;
-      this.viewH = gl.drawingBufferHeight;
-      gl.viewport(0, 0, this.viewW, this.viewH);
-      this.setView(cam);
-      gl.useProgram(this.progImage);
-      gl.uniformMatrix3fv(this.uImage.uView, false, this.view);
-      this.pixelUniforms(this.uImage);
-      gl.uniform1i(this.uImage.uTex, 0);
-      gl.uniform2f(this.uImage.uViewport, this.viewW, this.viewH);
-      gl.uniform1f(this.uImage.uExact, 1);
-      gl.uniform2f(this.uImage.uTexPx, rr.w, rr.h);
-      gl.uniform1f(this.uImage.uFade, 1);
       // Rendered with y up, so drawn with v flipped.
-      gl.uniform4f(this.uImage.uUv, 0, 1, 1, 0);
-      gl.uniform4f(this.uImage.uRect, lx0, ly0, lx1 - lx0, ly1 - ly0);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, rr.tex);
-      quadAttrib(gl, this.progImage, this.quad);
+      this.bindScreenTexture(cam, rr.tex, rr.w, rr.h, [0, 1, 1, 0], [lx0, ly0, lx1 - lx0, ly1 - ly0]);
       gl.disable(gl.BLEND);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       gl.enable(gl.BLEND);
@@ -2881,21 +2882,10 @@ export class Scene {
 
     // Tiles, coarse to fine, so a finer one covers what a coarser one only
     // stood in for.
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    this.viewW = gl.drawingBufferWidth;
-    this.viewH = gl.drawingBufferHeight;
-    gl.viewport(0, 0, this.viewW, this.viewH);
+    this.useScreenImage(cam, 0);
     const [br, bg, bb] = rgb(this.pal.surface.bg);
     gl.clearColor(br, bg, bb, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
-    this.setView(cam);
-    gl.useProgram(this.progImage);
-    gl.uniformMatrix3fv(this.uImage.uView, false, this.view);
-    this.pixelUniforms(this.uImage);
-    gl.uniform1i(this.uImage.uTex, 0);
-    gl.uniform2f(this.uImage.uViewport, this.viewW, this.viewH);
-    gl.uniform1f(this.uImage.uExact, 0);
-    gl.uniform1f(this.uImage.uFade, 1);
     // Rendered with y up, so drawn with v flipped; and only the inside of
     // the gutter.
     const g = TILE_GUTTER / this.tiles.side;
@@ -3407,7 +3397,6 @@ export class Scene {
 
   private drawGlyphs(pxPerLine: number, dpr: number): void {
     if (this.glyphs.count === 0) return;
-    const { gl } = this;
     const em = (metrics.charWidth / this.atlas.advanceRatio) * (pxPerLine / metrics.lineHeight);
     // While the camera is moving, one of the fixed levels: rasterising a new
     // atlas per zoom step would be a canvas of glyphs every frame. Once it
@@ -3415,15 +3404,6 @@ export class Scene {
     const exact = this.cameraStill && this.exactGlyphAtlas;
     const level = this.atlas.pick(em * dpr, exact);
 
-    gl.useProgram(this.progGlyph);
-    this.pixelUniforms(this.uGlyph);
-    gl.uniform3fv(this.uGlyph['uKind[0]'], this.kindFlat);
-    gl.uniform1i(this.uGlyph.uAtlas, 0);
-    gl.uniform2f(
-      this.uGlyph.uCell,
-      level.cellW / level.texW,
-      level.cellH / level.texH,
-    );
     // The cell in device pixels, and the world-space em that stands for it:
     // a glyph asking for that em is drawn as the cell, texel on pixel, and one
     // asking for less, in a panel still animating in, is scaled down with it.
@@ -3443,14 +3423,28 @@ export class Scene {
     //   atlas at the fractional em   15.2  21.8    12.0  16.0
     //   rounded, drawn 1:1           13.9  17.3    11.8  13.6
     const scalePx = (pxPerLine / metrics.lineHeight) * dpr;
-    gl.uniform2f(this.uGlyph.uBoxPx, level.cellW, level.cellH);
     const oneToOne = exact && GlyphAtlas.oneToOne(em * dpr);
-    gl.uniform1f(
-      this.uGlyph.uEmWorld,
-      oneToOne
-        ? metrics.charWidth / this.atlas.advanceRatio
-        : level.size / Math.max(1e-6, scalePx),
-    );
+    const emWorld = oneToOne
+      ? metrics.charWidth / this.atlas.advanceRatio
+      : level.size / Math.max(1e-6, scalePx);
+    this.drawGlyphRun(level, this.kindFlat, emWorld, oneToOne, this.glyphs);
+  }
+
+  private drawGlyphRun(
+    level: AtlasLevel,
+    ink: Float32Array,
+    emWorld: number,
+    oneToOne: boolean,
+    b: InstanceBuffer,
+  ): void {
+    const { gl } = this;
+    gl.useProgram(this.progGlyph);
+    this.pixelUniforms(this.uGlyph);
+    gl.uniform3fv(this.uGlyph['uKind[0]'], ink);
+    gl.uniform1i(this.uGlyph.uAtlas, 0);
+    gl.uniform2f(this.uGlyph.uCell, level.cellW / level.texW, level.cellH / level.texH);
+    gl.uniform2f(this.uGlyph.uBoxPx, level.cellW, level.cellH);
+    gl.uniform1f(this.uGlyph.uEmWorld, emWorld);
     gl.uniform1f(this.uGlyph.uGridCols, GlyphAtlas.gridCols);
     gl.uniform1f(this.uGlyph.uGridRows, level.rows);
     // Only a glyph drawn 1:1 lands where a phase can be chosen for it; a
@@ -3459,14 +3453,13 @@ export class Scene {
     gl.uniform2f(this.uGlyph.uViewport, this.viewW, this.viewH);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, level.tex);
-
-    this.glyphs.upload();
+    b.upload();
     quadAttrib(gl, this.progGlyph, this.quad);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.glyphs.buf);
+    gl.bindBuffer(gl.ARRAY_BUFFER, b.buf);
     instanceAttribs(gl, this.progGlyph, GLYPH_STRIDE, [
       ['aPosGlyph', 4, 0], ['aSizeFade', 2, 4],
     ]);
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.glyphs.count);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, b.count);
   }
 
   /**
@@ -3580,30 +3573,10 @@ export class Scene {
 
   /** One size of label text, from an atlas of its own drawn 1:1. */
   private drawLabelGlyphs(size: number, b: InstanceBuffer, dpr: number): void {
-    const { gl } = this;
     const px = size * dpr;
     const level = this.atlas.label(px);
     const one = GlyphAtlas.oneToOne(px);
-    gl.useProgram(this.progGlyph);
-    this.pixelUniforms(this.uGlyph);
-    gl.uniform3fv(this.uGlyph['uKind[0]'], this.labelInk);
-    gl.uniform1i(this.uGlyph.uAtlas, 0);
-    gl.uniform2f(this.uGlyph.uCell, level.cellW / level.texW, level.cellH / level.texH);
-    gl.uniform2f(this.uGlyph.uBoxPx, level.cellW, level.cellH);
-    gl.uniform1f(this.uGlyph.uEmWorld, one ? size : level.size / dpr);
-    gl.uniform1f(this.uGlyph.uGridCols, GlyphAtlas.gridCols);
-    gl.uniform1f(this.uGlyph.uGridRows, level.rows);
-    gl.uniform1f(this.uGlyph.uPhases, one ? level.phases : 1);
-    gl.uniform2f(this.uGlyph.uViewport, this.viewW, this.viewH);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, level.tex);
-    b.upload();
-    quadAttrib(gl, this.progGlyph, this.quad);
-    gl.bindBuffer(gl.ARRAY_BUFFER, b.buf);
-    instanceAttribs(gl, this.progGlyph, GLYPH_STRIDE, [
-      ['aPosGlyph', 4, 0], ['aSizeFade', 2, 4],
-    ]);
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, b.count);
+    this.drawGlyphRun(level, this.labelInk, one ? size : level.size / dpr, one, b);
   }
 
   /**

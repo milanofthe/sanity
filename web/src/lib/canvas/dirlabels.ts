@@ -13,6 +13,7 @@
 // draws what comes back.
 
 import type { DirNode } from './layout/tree';
+import type { Rect } from './layout/treemap';
 
 /**
  * Em size of every label and of the breadcrumb, in CSS pixels.
@@ -55,15 +56,8 @@ export const MIN_LABELLED = {
   h: LABEL_SIZE * PLATE_LINE * HEIGHTS_PER_LABEL,
 };
 
-export interface Box {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
 /** A directory as it is on screen, in CSS pixels. */
-export interface ScreenDir extends Box {
+export interface ScreenDir extends Rect {
   path: string;
   name: string;
   depth: number;
@@ -75,7 +69,7 @@ export interface PlacedLabel {
   /** Em size in CSS pixels. */
   size: number;
   /** The plate behind the text; the text starts `PLATE_PAD` ems in. */
-  plate: Box;
+  plate: Rect;
   alpha: number;
 }
 
@@ -83,14 +77,14 @@ export interface Crumb {
   path: string;
   text: string;
   /** Where its text sits, in CSS pixels. */
-  box: Box;
+  box: Rect;
 }
 
 export interface Breadcrumb {
   crumbs: Crumb[];
   /** Separators between the crumbs, and a leading ".." when some did not fit. */
   seps: { text: string; x: number }[];
-  plate: Box;
+  plate: Rect;
   size: number;
 }
 
@@ -109,7 +103,7 @@ export interface PlaceOpts {
   dpr: number;
 }
 
-const overlaps = (a: Box, b: Box): boolean =>
+const overlaps = (a: Rect, b: Rect): boolean =>
   a.x < b.x + b.w + GAP_PX && b.x < a.x + a.w + GAP_PX
   && a.y < b.y + b.h + GAP_PX && b.y < a.y + a.h + GAP_PX;
 
@@ -123,7 +117,7 @@ const plateW = (chars: number, size: number, advance: number): number =>
  * part of it showing. Faded in over the last tenth below that area, so a
  * label does not pop into existence at one zoom step.
  */
-export function labelAlpha(whole: Box, shown: Box, chars: number, advance: number): number {
+export function labelAlpha(whole: Rect, shown: Rect, chars: number, advance: number): number {
   const side = Math.sqrt(Math.max(0, whole.w) * Math.max(0, whole.h));
   const fits = plateW(chars, LABEL_SIZE, advance) <= shown.w - 2 * INSET_PX
     && LABEL_SIZE * PLATE_LINE * HEIGHTS_PER_LABEL <= shown.h;
@@ -132,7 +126,7 @@ export function labelAlpha(whole: Box, shown: Box, chars: number, advance: numbe
 }
 
 /** The part of a box inside the viewport. */
-function clip(b: Box, vw: number, vh: number): Box {
+function clip(b: Rect, vw: number, vh: number): Rect {
   const x0 = Math.max(0, b.x);
   const y0 = Math.max(0, b.y);
   const x1 = Math.min(vw, b.x + b.w);
@@ -171,7 +165,7 @@ export function placeLabels(dirs: ScreenDir[], o: PlaceOpts): Placement {
   const crumb = chain.length > 0 ? placeCrumb(chain, o) : null;
   const inChain = new Set(chain.map((d) => d.path));
 
-  const placed: Box[] = crumb ? [crumb.plate] : [];
+  const placed: Rect[] = crumb ? [crumb.plate] : [];
   const labels: PlacedLabel[] = [];
   for (const d of dirs) {
     if (!d.name || inChain.has(d.path)) continue;
@@ -234,7 +228,7 @@ function placeCrumb(chain: ScreenDir[], o: PlaceOpts): Breadcrumb {
 
 /** What a click at a screen position lands on: a label or a crumb, by path. */
 export function labelAt(p: Placement, sx: number, sy: number): string | null {
-  const inside = (b: Box) => sx >= b.x && sx <= b.x + b.w && sy >= b.y && sy <= b.y + b.h;
+  const inside = (b: Rect) => sx >= b.x && sx <= b.x + b.w && sy >= b.y && sy <= b.y + b.h;
   if (p.crumb) {
     for (const c of p.crumb.crumbs) if (inside(c.box)) return c.path;
     if (inside(p.crumb.plate)) return null;

@@ -12,12 +12,7 @@
 // everywhere. Rectangles that span several cells are listed in each of them
 // and reported once per query.
 
-export interface Box {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
+import type { Rect } from './layout/treemap.ts';
 
 export class SpatialGrid {
   private x0: number;
@@ -38,7 +33,7 @@ export class SpatialGrid {
    * @param boxes the rectangles, indexed by position; a query reports indices.
    * @param perCell how many rectangles an average cell should hold.
    */
-  constructor(boxes: readonly Box[], perCell = 4) {
+  constructor(boxes: readonly Rect[], perCell = 4) {
     let x0 = Infinity;
     let y0 = Infinity;
     let x1 = -Infinity;
@@ -75,7 +70,7 @@ export class SpatialGrid {
   }
 
   /** Every cell each box covers. */
-  private each(boxes: readonly Box[], visit: (cell: number, index: number) => void): void {
+  private each(boxes: readonly Rect[], visit: (cell: number, index: number) => void): void {
     for (let i = 0; i < boxes.length; i++) {
       const b = boxes[i];
       const [c0, r0, c1, r1] = this.span(b.x, b.y, b.x + b.w, b.y + b.h);

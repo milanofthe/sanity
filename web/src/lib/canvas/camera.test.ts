@@ -2,7 +2,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Camera } from './camera.ts';
+import { Camera, strayFromLine } from './camera.ts';
 
 /** Fly and sample where a world point is on screen at each step. */
 function track(cam: Camera, to: { x: number; y: number; zoom: number }, point: [number, number]) {
@@ -30,13 +30,8 @@ test('zooming in on a point off to one side moves it in a straight line', () => 
   const cam = camera();
   const target = { x: 6000, y: -4000, zoom: 1.2 };
   const path = track(cam, target, [target.x, target.y]);
-  const [a, b] = [path[0], path[path.length - 1]];
-  let worst = 0;
-  for (const p of path) {
-    // Distance from the line through the two ends, in screen pixels.
-    const cross = (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
-    worst = Math.max(worst, Math.abs(cross) / Math.hypot(b[0] - a[0], b[1] - a[1]));
-  }
+  const b = path[path.length - 1];
+  const worst = strayFromLine(path);
   assert.ok(worst < 1e-6, `strays ${worst} px from the straight line`);
   // And it gets there without passing it.
   const d = path.map((p) => Math.hypot(p[0] - b[0], p[1] - b[1]));

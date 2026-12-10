@@ -217,7 +217,7 @@ export class GlyphAtlas {
     // than the line. A wider one is squeezed into the advance, a taller one
     // scaled down about its origin on the baseline, a narrower one centred,
     // all measured at this size rather than once: the fallback is not one
-    // outline scaled, and Consolas draws `░` 1.57 em tall at 14 pixels and
+    // outline scaled, and Consolas draws `U+2591` 1.57 em tall at 14 pixels and
     // 0.92 em at 240. The clip to the cell is what holds whatever the font
     // reports. ASCII is drawn as it always was.
     const fit = this.codes.slice(from).map((code) => {

@@ -209,12 +209,6 @@ export function readPalette(): Palette {
   };
 }
 
-export const rgb = (hex: number): [number, number, number] => [
-  ((hex >> 16) & 0xff) / 255,
-  ((hex >> 8) & 0xff) / 255,
-  (hex & 0xff) / 255,
-];
-
 export const css = (hex: number): string => `#${hex.toString(16).padStart(6, '0')}`;
 
 const STORAGE_KEY = 'sanity.theme';

@@ -115,13 +115,7 @@ const MAX_STEP = 0.35;
  */
 export function bandColour(panel: number, change: number, strength: number): number {
   if (strength <= 0) return panel;
-  const [pr, pg, pb] = rgb(panel);
-  const [cr, cg, cb] = rgb(change);
-  const mixed = pack(
-    pr + (cr - pr) * strength,
-    pg + (cg - pg) * strength,
-    pb + (cb - pb) * strength,
-  );
+  const mixed = lerp(panel, change, strength);
 
   const lp = luminance(panel);
   const away = lp < 0.5 ? 1 : -1;

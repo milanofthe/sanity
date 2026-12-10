@@ -2,13 +2,14 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SpatialGrid, type Box } from './spatial.ts';
+import { SpatialGrid } from './spatial.ts';
+import type { Rect } from './layout/treemap.ts';
 
 /** A treemap-like tiling: a grid of rectangles of uneven size, no gaps. */
-function tiling(n: number, seed = 1): Box[] {
+function tiling(n: number, seed = 1): Rect[] {
   let s = seed;
   const rand = () => ((s = (s * 16807) % 2147483647) / 2147483647);
-  const out: Box[] = [];
+  const out: Rect[] = [];
   let y = 0;
   while (out.length < n) {
     const h = 20 + rand() * 200;
@@ -23,7 +24,7 @@ function tiling(n: number, seed = 1): Box[] {
   return out;
 }
 
-const overlaps = (b: Box, x0: number, y0: number, x1: number, y1: number) =>
+const overlaps = (b: Rect, x0: number, y0: number, x1: number, y1: number) =>
   !(b.x > x1 || b.y > y1 || b.x + b.w < x0 || b.y + b.h < y0);
 
 // What culling depends on: nothing on screen may be missing from the answer.

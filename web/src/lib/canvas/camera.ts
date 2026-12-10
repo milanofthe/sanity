@@ -222,3 +222,14 @@ export class Camera {
     }
   }
 }
+
+export function strayFromLine(path: readonly (readonly [number, number])[]): number {
+  const [a, b] = [path[0], path[path.length - 1]];
+  let worst = 0;
+  for (const p of path) {
+    // Distance from the line through the two ends, in screen pixels.
+    const cross = (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+    worst = Math.max(worst, Math.abs(cross) / Math.hypot(b[0] - a[0], b[1] - a[1]));
+  }
+  return worst;
+}

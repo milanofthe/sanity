@@ -8,23 +8,29 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   applyTo, easeOut, fadeOut, finished, IDENTITY, progress, same, settleIn, slideFrom,
-  transformFor, type Rect,
+  transformFor, type PanelAnim,
 } from './anim.ts';
+import type { Rect } from './layout/treemap.ts';
 import { timing } from '../metrics.ts';
 
 const centre = (r: Rect) => [r.x + r.w / 2, r.y + r.h / 2] as const;
 const close = (a: number, b: number, eps = 1e-6) => Math.abs(a - b) < eps;
+
+function drawnCentredOn(target: Rect, anim: PanelAnim, on: Rect): Rect {
+  const drawn = applyTo(transformFor(target, anim), target);
+  const [cx, cy] = centre(drawn);
+  const [ox, oy] = centre(on);
+  assert.ok(close(cx, ox), `x centre ${cx} should be at ${ox}`);
+  assert.ok(close(cy, oy), `y centre ${cy} should be at ${oy}`);
+  return drawn;
+}
 
 test('a slide starts at the old rect', () => {
   const was: Rect = { x: 100, y: 40, w: 200, h: 120 };
   const target: Rect = { x: 500, y: 300, w: 300, h: 90 };
   const anim = slideFrom(was, target);
 
-  const drawn = applyTo(transformFor(target, anim), target);
-  const [cx, cy] = centre(drawn);
-  const [wx, wy] = centre(was);
-  assert.ok(close(cx, wx), `x centre ${cx} should start at ${wx}`);
-  assert.ok(close(cy, wy), `y centre ${cy} should start at ${wy}`);
+  const drawn = drawnCentredOn(target, anim, was);
   // Area matched, since a uniform scale cannot match both sides of a rect
   // whose aspect ratio also changed.
   assert.ok(
@@ -49,11 +55,7 @@ test('a settle keeps the panel centred while it grows', () => {
   const target: Rect = { x: 500, y: 300, w: 300, h: 90 };
   const anim = settleIn(target, 0);
 
-  const start = applyTo(transformFor(target, anim), target);
-  const [sx, sy] = centre(start);
-  const [tx, ty] = centre(target);
-  assert.ok(close(sx, tx), `x centre ${sx} should stay at ${tx}`);
-  assert.ok(close(sy, ty), `y centre ${sy} should stay at ${ty}`);
+  const start = drawnCentredOn(target, anim, target);
   assert.ok(start.w < target.w, 'it has to start smaller');
   assert.ok(close(start.w, target.w * timing.appearScale));
 

@@ -42,20 +42,15 @@ import { CELL } from '../../metrics.ts';
 
 export { CELL };
 
-/** Rectangle in grid cells, all integers. */
-export interface IntRect {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
 export interface Rect {
   x: number;
   y: number;
   w: number;
   h: number;
 }
+
+/** Rectangle in grid cells, all integers. */
+export type IntRect = Rect;
 
 export interface Sized {
   /** Relative weight; only ratios matter, the enclosing rectangle sets scale. */

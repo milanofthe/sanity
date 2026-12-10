@@ -6,6 +6,7 @@
 	// would leave the window, which is the one thing a fixed dropdown does not
 	// have to handle.
 	import type { Snippet } from 'svelte';
+	import { dismiss } from './dismiss';
 
 	let {
 		x = 0,
@@ -33,21 +34,13 @@
 			top: Math.max(4, Math.min(y, window.innerHeight - r.height - 4))
 		};
 	});
-
-	function onWindowPointerDown(e: PointerEvent) {
-		if (open && sheet && !sheet.contains(e.target as Node)) onclose?.();
-	}
-	function onWindowKeyDown(e: KeyboardEvent) {
-		if (open && e.key === 'Escape') onclose?.();
-	}
 </script>
-
-<svelte:window onpointerdown={onWindowPointerDown} onkeydown={onWindowKeyDown} />
 
 {#if open}
 	<div
 		class="ctx"
 		bind:this={sheet}
+		{@attach onclose && dismiss(onclose)}
 		style:left={`${pos.left}px`}
 		style:top={`${pos.top}px`}
 		role="menu"

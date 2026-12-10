@@ -11,7 +11,7 @@
 // class is backed by as many array textures as the driver's layer limit needs.
 
 import { overview } from '$lib/metrics';
-import { rgb } from '$lib/theme';
+import { rgb } from '$lib/canvas/colour';
 import type { FileData } from '$lib/canvas/data/wire';
 import { OverviewRaster } from './raster';
 import type { RasterPool } from './rasterpool';
