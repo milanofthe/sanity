@@ -259,11 +259,6 @@
 	// The canvas resolves its colours from CSS, so a theme switch has to tell
 	// it to read them again.
 	$effect(() => {
-		// Reading the theme is what subscribes this effect to it.
-		ui.theme;
-		app?.refreshTheme();
-	});
-	$effect(() => {
 		const a = app;
 		ui.repaint = a ? () => a.repaintTheme() : null;
 	});
