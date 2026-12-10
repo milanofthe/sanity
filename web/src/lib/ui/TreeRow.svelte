@@ -4,7 +4,7 @@
 	import { cubicOut } from 'svelte/easing';
 	import Icon from './Icon.svelte';
 	import TextButton from './TextButton.svelte';
-	import { motionMs } from '$lib/theme';
+	import { tokenValue } from '$lib/theme';
 
 	let {
 		label,
@@ -78,7 +78,7 @@
 			class="group"
 			role="group"
 			style:--tree-line={ink}
-			transition:slide={{ duration: motionMs('--dur-2'), easing: cubicOut }}
+			transition:slide={{ duration: tokenValue('--dur-2'), easing: cubicOut }}
 		>
 			{@render children()}
 		</div>

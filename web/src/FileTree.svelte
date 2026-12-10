@@ -1,9 +1,8 @@
 <script lang="ts">
-	import TextButton from '$lib/ui/TextButton.svelte';
 	import TreeRow from '$lib/ui/TreeRow.svelte';
-	import { crumbsTo, treeChildren, type TreeEntry } from '$lib/filetree';
+	import { crumbsTo, draggedWidth, settledWidth, treeChildren, type TreeEntry } from '$lib/filetree';
 	import { dirColours } from '$lib/canvas/colour';
-	import { css, readPalette, type ThemeId } from '$lib/theme';
+	import { css, readPalette, tokenValue, type ThemeId } from '$lib/theme';
 	import type { LaidOutTree } from '$lib/canvas/app';
 	import type { DirNode } from '$lib/canvas/layout/tree';
 
@@ -12,8 +11,9 @@
 		root,
 		name,
 		expanded,
+		width,
 		theme,
-		ontoggle,
+		onresize,
 		onfly,
 		onroot,
 		onfit
@@ -22,8 +22,9 @@
 		root: string;
 		name: string;
 		expanded: boolean;
+		width: number;
 		theme: ThemeId;
-		ontoggle?: () => void;
+		onresize?: (width: number | null) => void;
 		onfly?: (path: string, folder: boolean) => void;
 		onroot?: (dir: string) => void;
 		onfit?: () => void;
@@ -36,6 +37,48 @@
 		void theme;
 		return readPalette();
 	});
+
+	const bounds = $derived.by(() => {
+		void theme;
+		return { rail: tokenValue('--w-rail'), min: tokenValue('--w-tree-min'), max: tokenValue('--w-tree-max') };
+	});
+	const openWidth = $derived(Math.min(bounds.max, Math.max(bounds.min, width)));
+	let dragged = $state<number | null>(null);
+	let grabbed: { x: number; from: number; moved: boolean } | null = null;
+	const shown = $derived(dragged ?? (expanded ? openWidth : bounds.rail));
+	const showing = $derived(dragged !== null ? dragged > bounds.rail : expanded);
+
+	function grab(e: PointerEvent) {
+		(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+		grabbed = { x: e.clientX, from: shown, moved: false };
+	}
+
+	function drag(e: PointerEvent) {
+		if (!grabbed) return;
+		const dx = e.clientX - grabbed.x;
+		if (dx === 0 && !grabbed.moved) return;
+		grabbed.moved = true;
+		dragged = draggedWidth(grabbed.from + dx, bounds);
+	}
+
+	function release() {
+		if (!grabbed) return;
+		const { moved } = grabbed;
+		grabbed = null;
+		if (moved && dragged !== null) onresize?.(settledWidth(dragged, bounds));
+		else if (!expanded) onresize?.(openWidth);
+		dragged = null;
+	}
+
+	function step(e: KeyboardEvent) {
+		const by = tokenValue('--sp-4');
+		if (e.key === 'Enter') onresize?.(expanded ? null : openWidth);
+		else if (e.key === 'ArrowRight') onresize?.(expanded ? Math.min(bounds.max, openWidth + by) : openWidth);
+		else if (e.key === 'ArrowLeft') onresize?.(expanded && openWidth - by >= bounds.min ? openWidth - by : null);
+		else return;
+		e.preventDefault();
+		e.stopPropagation();
+	}
 
 	function toggle(path: string) {
 		const next = new Set(open);
@@ -71,19 +114,9 @@
 	{/each}
 {/snippet}
 
-<aside class="file-tree" class:expanded>
-	<div class="head">
-		<TextButton
-			on={expanded}
-			pressed={expanded}
-			vertical={!expanded}
-			label="File tree, Cmd or Ctrl and B"
-			title="File tree, Cmd or Ctrl and B"
-			onclick={() => ontoggle?.()}
-		>
-			Tree
-		</TextButton>
-		{#if expanded}
+<aside class="file-tree" class:expanded={showing} class:dragging={dragged !== null} style:--tree-width={`${shown}px`}>
+	{#if showing}
+		<div class="head">
 			<nav class="crumbs" aria-label="Rendering root">
 				{#each crumbs as c, i (c.path)}
 					{#if i > 0}<span class="sep">/</span>{/if}
@@ -94,37 +127,81 @@
 					{/if}
 				{/each}
 			</nav>
-		{/if}
-	</div>
-	{#if expanded && tree}
+		</div>
+	{/if}
+	{#if showing && tree}
 		<div class="rows" role="tree" aria-label="Files">
 			{@render branch(tree.root, 1)}
 		</div>
 	{/if}
+	<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+	<div
+		class="handle"
+		class:active={dragged !== null}
+		role="separator"
+		aria-orientation="vertical"
+		aria-label="File tree width, Cmd or Ctrl and B"
+		aria-valuenow={Math.round(shown)}
+		aria-valuemin={bounds.rail}
+		aria-valuemax={bounds.max}
+		tabindex="0"
+		onpointerdown={grab}
+		onpointermove={drag}
+		onpointerup={release}
+		onpointercancel={release}
+		onkeydown={step}
+	></div>
 </aside>
 
 <style>
 	.file-tree {
+		position: relative;
 		display: flex;
 		flex-direction: column;
-		width: var(--w-rail);
+		width: var(--tree-width);
 		min-height: 0;
 		background: var(--bg-panel);
-		border-right: var(--sep-w) solid var(--border);
 		user-select: none;
 		overflow: hidden;
 		transition: width var(--dur-2) ease-out;
 	}
-	.file-tree.expanded {
-		width: var(--w-menu-s);
+	.file-tree.dragging {
+		transition: none;
 	}
 	.head {
 		display: flex;
 		align-items: stretch;
+		padding-left: var(--sp-2);
 		border-bottom: var(--sep-w) solid var(--border);
 	}
-	.file-tree:not(.expanded) .head {
-		border-bottom: none;
+	.handle {
+		position: absolute;
+		top: 0;
+		bottom: 0;
+		right: 0;
+		width: var(--sp-2);
+		cursor: col-resize;
+		touch-action: none;
+		outline: none;
+		z-index: var(--z-labels);
+	}
+	.file-tree:not(.expanded) .handle {
+		width: 100%;
+	}
+	.handle::after {
+		content: '';
+		position: absolute;
+		top: 0;
+		bottom: 0;
+		right: 0;
+		width: calc(2 * var(--sep-w));
+		background: var(--border);
+		transition: background var(--dur-1);
+	}
+	.handle:hover::after,
+	.handle:focus-visible::after,
+	.handle.active::after {
+		background: var(--accent);
 	}
 	.crumbs {
 		display: flex;

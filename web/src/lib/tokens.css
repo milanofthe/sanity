@@ -152,6 +152,8 @@
 	--w-menu-m: 280px;
 	--w-menu-l: 440px;
 	--w-rail: var(--h-row);
+	--w-tree-min: var(--w-menu-s);
+	--w-tree-max: var(--w-menu-l);
 	--tree-indent: var(--sp-3);
 	--tree-guide: var(--border-strong);
 

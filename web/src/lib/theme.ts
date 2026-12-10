@@ -95,7 +95,7 @@ const DATA_VARS = ['--data-1', '--data-2', '--data-3', '--data-4', '--data-5', '
 
 export const DATA_HUES = DATA_VARS.length;
 
-export function motionMs(token: '--dur-1' | '--dur-2'): number {
+export function tokenValue(token: string): number {
   return Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue(token)) || 0;
 }
 

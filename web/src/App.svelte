@@ -462,8 +462,12 @@
 		root={project.viewRoot}
 		name={folderName(project.root) || 'project'}
 		expanded={ui.sidebar}
+		width={ui.sidebarWidth}
 		theme={ui.theme}
-		ontoggle={() => ui.setSidebar(!ui.sidebar)}
+		onresize={(w) => {
+			if (w !== null) ui.setSidebarWidth(w);
+			ui.setSidebar(w !== null);
+		}}
 		onfly={(path, folder) => (folder ? app?.focusDir(path) : app?.focusFile(path))}
 		onroot={setRoot}
 		onfit={() => app?.fit()}

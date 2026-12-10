@@ -3,18 +3,14 @@
 
 	let {
 		on = false,
-		pressed,
 		label,
 		title,
-		vertical = false,
 		onclick,
 		children
 	}: {
 		on?: boolean;
-		pressed?: boolean;
 		label?: string;
 		title?: string;
-		vertical?: boolean;
 		onclick?: () => void;
 		children: Snippet;
 	} = $props();
@@ -23,8 +19,6 @@
 <button
 	class="trigger"
 	class:on
-	class:vertical
-	aria-pressed={pressed}
 	aria-label={label}
 	{title}
 	onclick={() => onclick?.()}
@@ -54,11 +48,5 @@
 	.trigger:focus-visible {
 		outline: var(--sep-w) solid var(--accent);
 		outline-offset: calc(-1 * var(--sep-w));
-	}
-	.trigger.vertical {
-		writing-mode: vertical-rl;
-		height: auto;
-		width: 100%;
-		padding: var(--sp-3) 0;
 	}
 </style>

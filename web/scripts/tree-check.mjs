@@ -46,44 +46,117 @@ const shown = () => page.locator('.file-tree [role=tree]').count();
 const rail = await page.evaluate(() => document.querySelector('.file-tree').getBoundingClientRect().width);
 const full = await canvasWidth();
 report((await shown()) === 0 && rail > 0 && full === 1400 - rail, `the tree starts as a ${rail} px rail, the canvas has the rest, ${full} px`);
-await page.locator('.file-tree button[aria-pressed]').click();
-await rested();
-const narrowed = await canvasWidth();
-report((await shown()) === 1 && narrowed < full, `the rail's button unfolds it, the canvas ${full} to ${narrowed} px wide`);
-await page.keyboard.press('ControlOrMeta+b');
-await rested();
-const motion = await page.evaluate(async () => {
+const sidebar = () => page.evaluate(() => document.querySelector('.file-tree').getBoundingClientRect().width);
+const dragTo = async (x, steps = 12) => {
+  const h = await page.locator('.file-tree .handle').boundingBox();
+  const from = h.x + h.width - 1;
+  await page.mouse.move(from, 500);
+  await page.mouse.down();
+  for (let i = 1; i <= steps; i++) await page.mouse.move(from + ((x - from) * i) / steps, 500);
+  await page.mouse.up();
+  await rested();
+};
+const watchFrames = () => page.evaluate(() => {
   const app = window.__sanity.app;
   const canvas = document.querySelector('canvas');
   const gl = canvas.getContext('webgl2');
   const px = new Uint8Array(4);
-  let resized = 0;
-  let cleared = 0;
+  const s = { frames: 0, cleared: 0, fitted: 0, widths: new Set(), costs: [], stop: false };
+  const resize = app.resize;
+  app.resize = function () {
+    const t = performance.now();
+    resize.call(this);
+    s.costs.push(performance.now() - t);
+  };
   const watch = new ResizeObserver(() => {
-    resized++;
     gl.readPixels(gl.drawingBufferWidth >> 1, gl.drawingBufferHeight >> 1, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
-    if (px[0] + px[1] + px[2] === 0) cleared++;
+    if (px[0] + px[1] + px[2] === 0) s.cleared++;
   });
   watch.observe(canvas);
-  const widths = new Set();
-  let frames = 0;
-  let fitted = 0;
-  document.querySelector('.file-tree button[aria-pressed]').click();
-  const until = performance.now() + 500;
-  while (performance.now() < until) {
-    await new Promise((r) => requestAnimationFrame(r));
-    frames++;
-    widths.add(canvas.clientWidth);
-    if (app.cam.shows(app.layout.bounds)) fitted++;
-  }
-  watch.disconnect();
-  return { frames, fitted, widths: widths.size, resized, cleared };
+  const tick = () => {
+    if (s.stop) {
+      watch.disconnect();
+      app.resize = resize;
+      return;
+    }
+    s.frames++;
+    s.widths.add(canvas.clientWidth);
+    if (app.cam.shows(app.layout.bounds)) s.fitted++;
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+  window.__frames = s;
 });
+const framesSeen = () => page.evaluate(() => {
+  const s = window.__frames;
+  s.stop = true;
+  const costs = [...s.costs].sort((a, b) => a - b);
+  return {
+    frames: s.frames, widths: s.widths.size, cleared: s.cleared, fitted: s.fitted, resizes: costs.length,
+    median: costs[costs.length >> 1] ?? 0, max: costs.at(-1) ?? 0,
+  };
+});
+
+await watchFrames();
+await dragTo(300);
+const dragged = await framesSeen();
+const narrowed = await canvasWidth();
+report(
+  (await shown()) === 1 && Math.abs((await sidebar()) - 300) <= 1 && narrowed === 1400 - (await sidebar()),
+  `dragging the rail's edge to 300 px opens the tree that wide, the canvas ${full} to ${narrowed} px`,
+);
+report(
+  dragged.widths > 2 && dragged.cleared === 0 && dragged.fitted === dragged.frames,
+  `the canvas followed through ${dragged.widths} widths, fitted in all ${dragged.frames} frames, ${dragged.cleared} of ${dragged.resizes} resizes blank, a resize ${dragged.median.toFixed(2)} ms median and ${dragged.max.toFixed(2)} ms at most`,
+);
+
+await dragTo(360);
+report(Math.abs((await sidebar()) - 360) <= 1, `dragging its edge resizes it, now ${(await sidebar()).toFixed(0)} px`);
+const bounds = await page.evaluate(() => {
+  const h = document.querySelector('.file-tree .handle');
+  return { rail: Number(h.getAttribute('aria-valuemin')), max: Number(h.getAttribute('aria-valuemax')) };
+});
+await dragTo(2000);
+report(Math.abs((await sidebar()) - bounds.max) <= 1, `it stops at the widest, ${bounds.max} px`);
+await dragTo(150);
+const least = await sidebar();
+report((await shown()) === 1 && least > 150, `let go short of the narrowest it snaps open to ${least.toFixed(0)} px`);
+await dragTo(60);
+report((await shown()) === 0 && Math.abs((await sidebar()) - bounds.rail) <= 1, `let go near the rail it snaps to the ${bounds.rail} px rail`);
+await page.locator('.file-tree .handle').click();
+await rested();
+report((await shown()) === 1 && Math.abs((await sidebar()) - least) <= 1, 'a click on the rail opens it again');
+
+await page.locator('.file-tree .handle').focus();
+await page.keyboard.press('ArrowRight');
+await rested();
+const wider = await sidebar();
+await page.keyboard.press('Enter');
+await rested();
+const railed = await shown();
+await page.keyboard.press('Enter');
 await rested();
 report(
-  motion.widths > 2 && motion.fitted === motion.frames && motion.cleared === 0,
-  `unfolding it animates the canvas through ${motion.widths} widths, the project fitted in all ${motion.frames} frames, ${motion.cleared} of ${motion.resized} resizes leaving the canvas blank`,
+  wider > least && railed === 0 && (await shown()) === 1 && Math.abs((await sidebar()) - wider) <= 1,
+  `from the keyboard the right arrow widens it to ${wider.toFixed(0)} px, Enter folds it to the rail and opens it again`,
 );
+const separator = await page.evaluate(() => {
+  const h = document.querySelector('.file-tree .handle');
+  return h.getAttribute('role') === 'separator' && h.getAttribute('aria-orientation') === 'vertical'
+    && Number(h.getAttribute('aria-valuenow')) === Math.round(document.querySelector('.file-tree').getBoundingClientRect().width);
+});
+report(separator, 'the handle is a vertical separator that says how wide the tree is');
+
+await watchFrames();
+await page.keyboard.press('ControlOrMeta+b');
+await rested();
+const snapped = await framesSeen();
+report(
+  snapped.widths > 2 && snapped.fitted === snapped.frames && snapped.cleared === 0 && (await shown()) === 0,
+  `Cmd or Ctrl and B snaps it to the rail through ${snapped.widths} widths, the project fitted in all ${snapped.frames} frames, ${snapped.cleared} of ${snapped.resizes} resizes blank`,
+);
+await page.keyboard.press('ControlOrMeta+b');
+await rested();
 report(await whole(), 'the project fitted before stays fitted, all of it on screen');
 
 const top = await page.evaluate(() => {
@@ -298,7 +371,7 @@ const back = await page.evaluate(() => window.__sanity.app.layout.files.length);
 report(back === top.whole, `the first crumb goes back to the whole project, ${back} of ${top.whole} files`);
 
 await open(LARGE);
-report((await shown()) === 1, 'the tree is still unfolded after a reload');
+report((await shown()) === 1 && Math.abs((await sidebar()) - wider) <= 1, `the tree is still open after a reload, ${(await sidebar()).toFixed(0)} px wide`);
 const large = await page.evaluate(async () => {
   const app = window.__sanity.app;
   const flush = async () => {

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { crumbsTo, folderName, treeChildren } from './filetree.ts';
+import { crumbsTo, draggedWidth, folderName, settledWidth, treeChildren } from './filetree.ts';
 import { computeLayout, type FileEntry } from './canvas/layout/tree.ts';
 
 const entry = (path: string, stub = false): FileEntry => ({ path, lineCount: 30, maxCols: 40, stub });
@@ -33,4 +33,19 @@ test('the crumbs lead from the project to the rendering root', () => {
   assert.deepEqual(crumbsTo('web/src/lib', 'sanity').map((c) => c.path), ['', 'web', 'web/src', 'web/src/lib']);
   assert.equal(folderName('/home/me/sanity/'), 'sanity');
   assert.equal(folderName('C:\\Repositories\\sanity'), 'sanity');
+});
+
+const BOUNDS = { rail: 26, min: 190, max: 440 };
+
+test('a drag follows the pointer between the rail and the widest tree', () => {
+  assert.equal(draggedWidth(300, BOUNDS), 300);
+  assert.equal(draggedWidth(5, BOUNDS), BOUNDS.rail);
+  assert.equal(draggedWidth(900, BOUNDS), BOUNDS.max);
+});
+
+test('a released drag snaps below the narrowest tree, to the rail or open', () => {
+  assert.equal(settledWidth(300, BOUNDS), 300);
+  assert.equal(settledWidth(900, BOUNDS), BOUNDS.max);
+  assert.equal(settledWidth(150, BOUNDS), BOUNDS.min);
+  assert.equal(settledWidth(60, BOUNDS), null);
 });

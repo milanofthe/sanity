@@ -39,3 +39,18 @@ export function treeChildren(dir: DirNode): TreeEntry[] {
   }
   return entries;
 }
+
+export interface WidthBounds {
+  rail: number;
+  min: number;
+  max: number;
+}
+
+export function draggedWidth(px: number, b: WidthBounds): number {
+  return Math.min(b.max, Math.max(b.rail, px));
+}
+
+export function settledWidth(px: number, b: WidthBounds): number | null {
+  if (px >= b.min) return Math.min(px, b.max);
+  return px >= (b.rail + b.min) / 2 ? b.min : null;
+}
