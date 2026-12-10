@@ -37,11 +37,13 @@ const moves = (from: Layout, to: Layout) => {
 };
 
 test('laid out again from itself, a layout does not move', () => {
-  const all = files(120);
-  const first = computeLayout(all, view);
-  const again = computeLayout(all, view, first);
-  assert.equal(again.continued, true);
-  assert.deepEqual(rects(again), rects(first));
+  const report = { kind: 'document' as const, w: 595, h: 842, pages: 40, expanded: true };
+  for (const all of [files(120), [...files(120), { path: 'docs/report.pdf', lineCount: 0, maxCols: 0, media: report }]]) {
+    const first = computeLayout(all, view);
+    const again = computeLayout(all, view, first);
+    assert.equal(again.continued, true);
+    assert.deepEqual(rects(again), rects(first));
+  }
 });
 
 test('a new file moves little, and nothing far, laid out from the layout before', () => {
