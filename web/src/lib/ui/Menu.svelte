@@ -5,6 +5,7 @@
 	import type { Snippet } from 'svelte';
 	import Icon from './Icon.svelte';
 	import { dismiss } from './dismiss';
+	import TextButton from './TextButton.svelte';
 
 	// `open` is controlled rather than bound: the toolbar keeps at most one
 	// menu open, and that rule belongs to whoever owns the set, not to each
@@ -31,10 +32,10 @@
 </script>
 
 <div class="menu" {@attach open && onclose && dismiss(onclose)}>
-	<button class="trigger" class:on={open} onclick={() => ontoggle?.()}>
+	<TextButton on={open} onclick={() => ontoggle?.()}>
 		{label}
 		<span class="caret" class:up={open}><Icon name="chevron-down" size={13} /></span>
-	</button>
+	</TextButton>
 	{#if open}
 		<div class="sheet" class:full style:width={full ? null : width}>
 			{@render children()}
@@ -45,23 +46,6 @@
 <style>
 	.menu {
 		position: relative;
-	}
-	.trigger {
-		font-family: var(--font-ui);
-		font-size: var(--fs-s);
-		font-weight: 500;
-		display: inline-flex;
-		align-items: center;
-		gap: var(--sp-1);
-		height: 100%;
-		padding: 0 var(--sp-3);
-		border: none;
-		color: var(--text-dim);
-	}
-	.trigger:hover,
-	.trigger.on {
-		background: var(--bg-hover);
-		color: var(--text);
 	}
 	.caret {
 		display: flex;

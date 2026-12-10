@@ -121,6 +121,11 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
+	:root,
+	[data-theme] {
+		--dur-1: 0ms;
+		--dur-2: 0ms;
+	}
 	*,
 	*::before,
 	*::after {

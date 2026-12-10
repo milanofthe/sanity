@@ -8,8 +8,9 @@ import { Camera } from '$lib/canvas/camera';
 import { advanceClock, clock, holdClock, releaseClock } from '$lib/canvas/clock';
 import {
   computeLayout, layoutStats, passesUsed, statsOf,
-  type FileEntry, type FileNode, type Layout, type LayoutStats,
+  type DirNode, type FileEntry, type FileNode, type Layout, type LayoutStats,
 } from '$lib/canvas/layout/tree';
+import { branchHues, type SizedFile } from '$lib/canvas/dirlabels';
 import { decodeFile, type FileData } from '$lib/canvas/data/wire';
 import { createContext } from '$lib/canvas/renderer/gl';
 import { MediaTextures } from '$lib/canvas/renderer/mediatex';
@@ -22,7 +23,7 @@ import {
 import { rank, type Ranked } from '$lib/canvas/search';
 import { flashAt, markAt } from '$lib/canvas/recency';
 import { countHits, type FileHits } from '$lib/canvas/content';
-import { readPalette, type Palette } from '$lib/theme';
+import { DATA_HUES, readPalette, type Palette } from '$lib/theme';
 
 export type { LodName };
 
@@ -53,6 +54,7 @@ export interface CanvasStats {
 /** What the chrome has to supply to open a repository. */
 export interface RepoSource {
   entries: FileEntry[];
+  projectFiles: readonly SizedFile[];
   /** Payload per path, in the wire format. */
   payload(path: string): ArrayBuffer | undefined;
   text: TextSource;
@@ -114,6 +116,11 @@ const MIN_CONTENT_QUERY = 3;
 
 /** Lines of context kept around a hit the camera flies to. */
 const LINE_CONTEXT = 14;
+
+export interface LaidOutTree {
+  root: DirNode;
+  hues: Map<string, number>;
+}
 
 export interface ContentResult {
   /** Files with at least one hit. */
@@ -246,6 +253,7 @@ export class CanvasApp {
 
   /** Called after each frame so the chrome can render the status bar. */
   onStats: ((s: CanvasStats) => void) | null = null;
+  onLayout: ((tree: LaidOutTree) => void) | null = null;
   /** The file under the pointer, for the breadcrumb in the status bar. Null
    *  when the pointer is over background. */
   onHover: ((path: string | null) => void) | null = null;
@@ -316,9 +324,9 @@ export class CanvasApp {
     if (w === 0 || h === 0) return;
     this.canvas.width = Math.round(w * dpr);
     this.canvas.height = Math.round(h * dpr);
-    this.cam.vw = w;
-    this.cam.vh = h;
+    this.cam.resize(w, h, this.layout?.bounds ?? null);
     this.cam.dpr = dpr;
+    this.drawNow();
   }
 
   /** Replace the whole scene. Layout runs synchronously, texture upload is
@@ -417,6 +425,11 @@ export class CanvasApp {
       this.appearQuiet = 0;
     }
     this.uploaded = 0;
+    const hues = branchHues(
+      source.projectFiles, this.layout.dirs.map((d) => d.path), DATA_HUES,
+    );
+    this.scene.setBranches(hues);
+    this.onLayout?.({ root: this.layout.root, hues });
   }
 
   /**
@@ -609,6 +622,7 @@ export class CanvasApp {
       files = [];
     }
     if (token !== this.findToken) return { files: 0, shown: 0, total: 0, stale: true };
+    files = files.filter((f) => this.nodeByPath.has(f.path));
     // In the order the panels are laid out in, so stepping through hits walks
     // the project rather than jumping by whatever order the backend produced.
     const order = new Map(this.layout?.files.map((f, i) => [f.path, i]) ?? []);
@@ -719,7 +733,7 @@ export class CanvasApp {
   }
 
   focusFile(path: string, seconds = 0.5): void {
-    const node = this.layout?.files.find((f) => f.path === path);
+    const node = this.nodeByPath.get(path);
     if (!node) return;
     this.invalidate();
     // A little margin so the panel does not touch the window edge.
@@ -892,7 +906,14 @@ export class CanvasApp {
    *  change the browser is about to take a picture of; see `ui.setTheme`. */
   repaintTheme(): void {
     this.refreshTheme();
+    this.drawNow();
+  }
+
+  private drawNow(): void {
     if (this.capturing || !this.scene) return;
+    cancelAnimationFrame(this.raf);
+    this.running = true;
+    this.dirty = true;
     this.frame(performance.now());
   }
 

@@ -117,11 +117,12 @@ export function openSynthetic(app: CanvasApp, regenerate = false, keepView = fal
         ? { ...e, media, lineCount: 0, maxCols: 0, clipCols: 0, lineCols: undefined, stub: false }
         : { ...e, stub: reduced(e.path) };
     })
-    .filter((e) => project.modeForPath(e.path) !== 'off');
+    .filter((e) => project.laysOut(e.path));
 
   app.open(
     {
       entries,
+      projectFiles: repo.entries,
       payload: (path) => repo.payloads.get(path),
       text: new PseudoText(
         new Map([...repo.payloads].map(([p, buf]) => [p, decodeFile(buf)])),

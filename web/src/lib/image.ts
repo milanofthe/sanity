@@ -13,6 +13,7 @@
 
 import type { CanvasApp } from '$lib/canvas/app';
 import { project } from '$lib/state/project.svelte';
+import { folderName } from '$lib/filetree';
 import { inTauri, savePng } from '$lib/sources/tauri';
 
 /**
@@ -40,7 +41,7 @@ export function imageName(region: 'view' | 'project'): string {
 
 /** The project's name, what the file holds, the second, and `ext`. */
 export function exportName(what: string, ext: string): string {
-  const root = project.root.split('/').filter(Boolean).pop() || 'sanity';
+  const root = folderName(project.root) || 'sanity';
   const t = new Date();
   const p = (n: number) => `${n}`.padStart(2, '0');
   const stamp =

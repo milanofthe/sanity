@@ -151,6 +151,11 @@
 	--w-menu-s: 190px;
 	--w-menu-m: 280px;
 	--w-menu-l: 440px;
+	--w-rail: var(--h-row);
+	--w-tree-min: var(--w-menu-s);
+	--w-tree-max: var(--w-menu-l);
+	--tree-indent: var(--sp-3);
+	--tree-guide: var(--border-strong);
 
 	/* Letter spacing, for the one place type is tracked out: a label set in
 	   capitals. Everything else is set as the font was drawn. */

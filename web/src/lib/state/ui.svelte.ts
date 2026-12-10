@@ -16,6 +16,8 @@ const TINT_KEY = 'sanity.tintLanguages';
 const LABELS_KEY = 'sanity.dirLabels';
 const FOLLOW_KEY = 'sanity.historyFollow';
 const EXPAND_KEY = 'sanity.expandDocuments';
+const SIDEBAR_KEY = 'sanity.sidebar';
+const SIDEBAR_WIDTH_KEY = 'sanity.sidebarWidth';
 
 function storedFlag(key: string, fallback = false): boolean {
 	try {
@@ -26,9 +28,21 @@ function storedFlag(key: string, fallback = false): boolean {
 	}
 }
 
-function storeFlag(key: string, on: boolean): void {
+function storedNumber(key: string): number {
 	try {
-		localStorage.setItem(key, on ? '1' : '0');
+		return Number(localStorage.getItem(key)) || 0;
+	} catch {
+		return 0;
+	}
+}
+
+function storeFlag(key: string, on: boolean): void {
+	store(key, on ? '1' : '0');
+}
+
+function store(key: string, value: string): void {
+	try {
+		localStorage.setItem(key, value);
 	} catch {
 		// A session without storage keeps the switch for as long as it runs.
 	}
@@ -78,6 +92,8 @@ class UiState {
 	 * page is what says which document it is, and the rest is reading.
 	 */
 	expandDocuments = $state(storedFlag(EXPAND_KEY));
+	sidebar = $state(storedFlag(SIDEBAR_KEY));
+	sidebarWidth = $state(storedNumber(SIDEBAR_WIDTH_KEY));
 
 	/**
 	 * Draws the canvas in the colours the document has now, at once; set by
@@ -144,6 +160,16 @@ class UiState {
 		this.historyFollow = on;
 		storeFlag(FOLLOW_KEY, on);
 		recent.set({ historyFollow: on });
+	}
+
+	setSidebar(on: boolean) {
+		this.sidebar = on;
+		storeFlag(SIDEBAR_KEY, on);
+	}
+
+	setSidebarWidth(px: number) {
+		this.sidebarWidth = px;
+		store(SIDEBAR_WIDTH_KEY, `${px}`);
 	}
 
 	setExpandDocuments(on: boolean) {

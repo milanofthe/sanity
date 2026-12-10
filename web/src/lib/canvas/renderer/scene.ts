@@ -22,7 +22,7 @@ import { diffLines, seams, signatures, type Seam, type Signature } from '$lib/ca
 import { languageTint, lodWeights, spanBarHeight } from '$lib/canvas/lod';
 import { familyColours, FAMILY_COUNT, familyOf, familyTints } from '$lib/canvas/language';
 import { flashAt, markStep, recent } from '$lib/canvas/recency';
-import { bandColour, lerp, mixToward, rgb } from '$lib/canvas/colour';
+import { bandColour, dirColours, lerp, rgb } from '$lib/canvas/colour';
 import { UiInk, type Palette } from '$lib/theme';
 import { Kind, LineState, spanCol, spanKind, spanLen, type FileData } from '$lib/canvas/data/wire';
 import {
@@ -36,7 +36,7 @@ import { MediaTextures } from './mediatex';
 import { isVector } from './imagedecode';
 import { SpatialGrid } from '$lib/canvas/spatial';
 import {
-  branchHues, labelAt, MIN_LABELLED, PLATE_PAD, placeLabels, type Placement, type ScreenDir,
+  labelAt, MIN_LABELLED, PLATE_PAD, placeLabels, type Placement, type ScreenDir,
 } from '$lib/canvas/dirlabels';
 import { TILE_GUTTER, TileCache, tileWorld } from './tiles';
 import { sharedPool, type RasterPool } from './rasterpool';
@@ -587,6 +587,10 @@ export class Scene {
    *  `branchHues`. */
   private branch = new Map<string, number>();
 
+  setBranches(hues: Map<string, number>): void {
+    this.branch = hues;
+  }
+
   textures: OverviewTextures;
   atlas: GlyphAtlas;
 
@@ -1020,7 +1024,6 @@ export class Scene {
     files.forEach((n, i) => this.nodeIndex.set(n.path, i));
     this.dirIndex.clear();
     dirs.forEach((d, i) => this.dirIndex.set(d.path, i));
-    this.branch = branchHues(this.layout.root, this.pal.data.length);
     this.byNode = new Array(files.length);
     for (const [path, f] of this.files) {
       const i = this.nodeIndex.get(path);
@@ -1148,7 +1151,6 @@ export class Scene {
     this.spanFlat = new Float32Array(pal.token.length * 3);
     this.ovFlat = new Float32Array(pal.token.length * 3);
     this.writeKindFlat();
-    this.branch = branchHues(this.layout.root, pal.data.length);
     this.textures.setColors(pal.overview);
     const pool = this.pool;
     for (const f of this.files.values()) {
@@ -1965,7 +1967,7 @@ export class Scene {
    * `drawLabels`.
    */
   private pushDir(d: DirNode, zoom: number): void {
-    const { tint, edge } = this.dirColours(d);
+    const { tint, edge } = dirColours(this.pal, this.branch.get(d.path) ?? -1, d.depth);
     // Thicker the further out, so the nesting is readable at a glance. A
     // uniform hairline made a four-level tree look flat, and a border in world
     // units would vanish when zoomed out, so this is in device pixels and
@@ -1988,25 +1990,6 @@ export class Scene {
       this.chromeTop(d.y + metrics.dirPad - metrics.dirLabelHeight, metrics.dirLabelHeight),
       UiInk.DirLabel, fade, room,
     );
-  }
-
-  /**
-   * A directory's wash and frame colour.
-   *
-   * One of the theme's own hues, so a frame is a colour the scheme actually
-   * contains, and none for the trunk, which gets the border colour instead.
-   * Tint strength is a theme token: a monochrome palette sets it to zero and
-   * gets depth from the wash alone, which is what it wants.
-   */
-  private dirColours(d: DirNode): { tint: number; edge: number; hue: number } {
-    const hue = this.branch.get(d.path) ?? -1;
-    const colour = hue >= 0 ? this.pal.data[hue] : this.pal.surface.borderStrong;
-    const wash = this.pal.dirWash + 0.04 * (d.depth % 3);
-    return {
-      tint: mixToward(this.pal.surface.dirBg, colour, wash),
-      edge: hue >= 0 ? mixToward(this.pal.surface.borderStrong, colour, this.pal.dirTint) : colour,
-      hue,
-    };
   }
 
   /**
@@ -3511,7 +3494,7 @@ export class Scene {
     for (const l of p.labels) {
       const i = this.dirIndex.get(l.path);
       if (i === undefined) continue;
-      const { edge } = this.dirColours(dirs[i]);
+      const { edge } = dirColours(this.pal, this.branch.get(dirs[i].path) ?? -1, dirs[i].depth);
       const alpha = l.alpha * (this.matched && !this.matchedDirs.has(l.path) ? SEARCH_DIM : 1);
       // The frame's own colour, so the tab and the frame are one shape.
       this.pushRect(this.labelRects, l.plate.x, l.plate.y, l.plate.w, l.plate.h, edge, alpha, 0, 0);

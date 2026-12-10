@@ -3,9 +3,9 @@
 	// in lib/canvas; this component only owns the two elements and the
 	// lifecycle, so the renderer never learns that Svelte exists.
 	import { onMount } from 'svelte';
-	import { CanvasApp, type CanvasStats } from '$lib/canvas/app';
+	import { CanvasApp, type CanvasStats, type LaidOutTree } from '$lib/canvas/app';
 
-	let { app = $bindable(), onstats, onhover, onopenfile, oncontextmenu, oncontext }: {
+	let { app = $bindable(), onstats, onhover, onopenfile, oncontextmenu, oncontext, onlayout }: {
 		app?: CanvasApp;
 		onstats?: (s: CanvasStats) => void;
 		/** The GPU took the context away, or gave it back. */
@@ -13,6 +13,7 @@
 		onhover?: (path: string | null) => void;
 		onopenfile?: (path: string) => void;
 		oncontextmenu?: (at: { x: number; y: number; path: string | null }) => void;
+		onlayout?: (tree: LaidOutTree) => void;
 	} = $props();
 
 	let canvas: HTMLCanvasElement;
@@ -24,6 +25,7 @@
 		if (onopenfile) instance.onOpenFile = onopenfile;
 		if (oncontextmenu) instance.onContextMenu = oncontextmenu;
 		if (oncontext) instance.onContext = oncontext;
+		if (onlayout) instance.onLayout = onlayout;
 		app = instance;
 		return () => instance.destroy();
 	});

@@ -3,10 +3,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  branchHues, labelAlpha, labelAt, placeLabels, type ScreenDir,
+  branchHues, labelAlpha, labelAt, placeLabels, within, type ScreenDir,
 } from './dirlabels.ts';
 import type { Rect } from './layout/treemap.ts';
-import type { DirNode } from './layout/tree.ts';
 
 const OPTS = { vw: 1400, vh: 900, advance: 0.6, dpr: 2 };
 
@@ -104,21 +103,19 @@ test('a breadcrumb wider than the view drops from the front', () => {
   assert.equal(c.seps[0].text.startsWith('..'), true);
 });
 
-const node = (path: string, area: number, children: DirNode[] = []): DirNode => ({
-  kind: 'dir', name: path.split('/').pop()!, path, children, depth: path ? path.split('/').length : 0,
-  area, minW: 1, minH: 1, maxAspect: 1, plan: null, planBefore: null, x: 0, y: 0, w: 0, h: 0,
-});
+const lines = (path: string, lineCount: number) => ({ path, lineCount });
+
+const PROJECT = [
+  lines('README.md', 10),
+  lines('src/core/a.ts', 300),
+  lines('src/core/deep/b.ts', 200),
+  lines('src/ui/c.ts', 300),
+  lines('src/cli/d.ts', 50),
+];
+const PROJECT_DIRS = ['', 'src', 'src/core', 'src/core/deep', 'src/ui', 'src/cli'];
 
 test('branches take hues in turn, below the trunk, and pass them down', () => {
-  const root = node('', 100, [
-    node('src', 90, [
-      node('src/core', 50, [node('src/core/deep', 20)]),
-      node('src/ui', 30),
-      node('src/cli', 5),
-    ]),
-  ]);
-  const hues = branchHues(root, 6);
-  // src holds nearly all of the project, so it is trunk, not a branch.
+  const hues = branchHues(PROJECT, PROJECT_DIRS, 6);
   assert.equal(hues.get(''), -1);
   assert.equal(hues.get('src'), -1);
   const core = hues.get('src/core')!;
@@ -128,9 +125,25 @@ test('branches take hues in turn, below the trunk, and pass them down', () => {
   assert.equal(three.size, 3);
 });
 
+test('a directory keeps its hue whichever part of the project is laid out', () => {
+  const whole = branchHues(PROJECT, PROJECT_DIRS, 6);
+  const inside = branchHues(PROJECT, ['src/core', 'src/core/deep'], 6);
+  assert.equal(inside.get('src/core'), whole.get('src/core'));
+  assert.equal(inside.get('src/core/deep'), whole.get('src/core'));
+  const collapsed = branchHues(PROJECT, ['src/ui/c'], 6);
+  assert.equal(collapsed.get('src/ui/c'), whole.get('src/ui'));
+});
+
 test('a theme with fewer hues cycles through them', () => {
-  const root = node('', 100, [node('a', 40), node('b', 30), node('c', 20)]);
-  const hues = branchHues(root, 2);
+  const project = [lines('a/x', 40), lines('b/x', 30), lines('c/x', 20)];
+  const hues = branchHues(project, ['a', 'b', 'c'], 2);
   assert.ok([...hues.values()].every((h) => h < 2));
   assert.equal(hues.get('a'), hues.get('c'));
+});
+
+test('a path is within a directory only below it', () => {
+  assert.ok(within('src/a.ts', ''));
+  assert.ok(within('src/a.ts', 'src'));
+  assert.ok(!within('src2/a.ts', 'src'));
+  assert.ok(!within('src', 'src'));
 });

@@ -8,6 +8,7 @@
 // full, kept as a placeholder that shows the file exists without claiming any
 // area proportional to its size, or dropped entirely.
 
+import { within } from '$lib/canvas/dirlabels';
 import { recent, type Settings } from './recent.svelte';
 import { ui } from './ui.svelte';
 
@@ -61,6 +62,7 @@ class ProjectState {
 	 *  nothing that writes or watches applies. */
 	demo = $state(false);
 	groups = $state<FileGroup[]>([]);
+	viewRoot = $state('');
 
 	/**
 	 * Take in the files git ignores.
@@ -114,7 +116,8 @@ class ProjectState {
 			tintLanguages: ui.tintLanguages,
 			dirLabels: ui.dirLabels,
 			historyFollow: ui.historyFollow,
-			expandDocuments: ui.expandDocuments
+			expandDocuments: ui.expandDocuments,
+			viewRoot: this.viewRoot
 		};
 	}
 
@@ -164,14 +167,16 @@ class ProjectState {
 		this.synthetic = synthetic;
 		this.demo = demo;
 		this.group(rows);
+		this.viewRoot = '';
 		// Only real folders are remembered: the list exists to reopen one, and
 		// neither a generated repo nor a demo snapshot is a folder.
 		if (synthetic || demo || !root) {
 			recent.current = '';
 			return;
 		}
-		const modes = recent.settings(root)?.modes ?? {};
-		for (const g of this.groups) g.mode = modes[g.id] ?? 'full';
+		const kept = recent.settings(root);
+		for (const g of this.groups) g.mode = kept?.modes[g.id] ?? 'full';
+		this.viewRoot = kept?.viewRoot ?? '';
 		recent.opened(root, this.settings());
 	}
 
@@ -234,8 +239,19 @@ class ProjectState {
 		recent.set({ modes: this.settings().modes });
 	}
 
-	/** Mode for a path, by extension. The layout asks this per file. */
+	setViewRoot(dir: string) {
+		this.viewRoot = dir;
+		recent.set({ viewRoot: dir });
+	}
+
+	laysOut(path: string): boolean {
+		return this.modeForPath(path) !== 'off';
+	}
+
+	/** Mode for a path: off outside the rendering root, otherwise by
+	 *  extension. The layout asks this per file. */
 	modeForPath(path: string): ViewMode {
+		if (!within(path, this.viewRoot)) return 'off';
 		const dot = path.lastIndexOf('.');
 		const slash = path.lastIndexOf('/');
 		const ext = dot > slash ? path.slice(dot + 1) : '(none)';

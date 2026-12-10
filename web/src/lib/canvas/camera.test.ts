@@ -106,3 +106,33 @@ test('the split puts a point where the clip space matrix does', () => {
     assert.ok(Math.abs(viaClip[1] - viaSplit[1]) < 1e-2, `y ${viaClip[1]} vs ${viaSplit[1]}`);
   }
 });
+
+test('a fitted view stays fitted when the viewport narrows', () => {
+  const cam = camera();
+  const whole: [number, number, number, number] = [0, 0, 20000, 12000];
+  cam.fit(...whole);
+  cam.resize(1120, 900, whole);
+  const t = cam.fitFor(...whole);
+  assert.equal(cam.zoom, t.zoom);
+  assert.equal(cam.x, t.x);
+  assert.ok(cam.shows(whole));
+});
+
+test('a view that is not fitted keeps its centre and the width of world it shows', () => {
+  const cam = camera();
+  cam.x = 3000;
+  cam.y = 2000;
+  const [x0, , x1] = cam.visibleRect();
+  cam.resize(1120, 900, [0, 0, 20000, 12000]);
+  const [y0, , y1] = cam.visibleRect();
+  assert.equal(cam.x, 3000);
+  assert.equal(cam.y, 2000);
+  assert.ok(Math.abs((y1 - y0) - (x1 - x0)) < 1e-6);
+});
+
+test('before there is a layout the viewport changes and the view does not', () => {
+  const cam = camera();
+  cam.resize(800, 600, null);
+  assert.equal(cam.zoom, 0.05);
+  assert.equal(cam.vw, 800);
+});

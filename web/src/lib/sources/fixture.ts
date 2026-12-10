@@ -157,9 +157,10 @@ export function openFixture(app: CanvasApp, keepView = false): void {
         : f.media,
       stub: project.modeForPath(f.path) === "reduced",
     }))
-    .filter((e) => project.modeForPath(e.path) !== "off");
+    .filter((e) => project.laysOut(e.path));
   const source = {
     entries,
+    projectFiles: scan.files,
     payload: (p: string) => payloads.get(p),
     text,
     find,

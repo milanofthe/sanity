@@ -21,6 +21,7 @@
 	import { THEMES } from '$lib/theme';
 	import type { DemoRepo } from '$lib/sources/demo';
 	import { inTauri } from '$lib/sources/tauri';
+	import { folderName } from '$lib/filetree';
 
 	let {
 		onopen,
@@ -75,7 +76,6 @@
 	 *  where it came from. */
 	const REPO_URL = 'https://github.com/milanofthe/sanity';
 
-	const short = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 	/** Thousands as k, so a hint stays a hint. */
 	const kilo = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}k` : `${n}`);
 	const shown = $derived(demos.find((d) => project.demo && d.id === project.root) ?? null);
@@ -118,7 +118,7 @@
 			<MenuSection title="Recent">
 				{#each recent.roots as path (path)}
 					<MenuItem
-						label={short(path)}
+						label={folderName(path)}
 						hint={path === project.root ? 'open' : ''}
 						checked={path === project.root}
 						onclick={() => { ui.openMenu = null; onreload?.(path); }}

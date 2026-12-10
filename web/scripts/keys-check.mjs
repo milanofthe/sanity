@@ -29,7 +29,7 @@ const fitted = await camera(page);
 
 // Space with the Project button focused.
 await page.evaluate(() => window.__sanity.zoomTo(0.5));
-await page.locator('header button').first().click();
+await page.locator('header .trigger').first().click();
 await page.keyboard.press('Escape');
 await page.keyboard.press(' ');
 await page.waitForFunction(() => !window.__sanity.app.cam.flying, null, { timeout: 5000 });
