@@ -1,5 +1,5 @@
 <script lang="ts">
-	import IconButton from '$lib/ui/IconButton.svelte';
+	import TextButton from '$lib/ui/TextButton.svelte';
 	import TreeRow from '$lib/ui/TreeRow.svelte';
 	import { crumbsTo, treeChildren, type TreeEntry } from '$lib/filetree';
 	import { dirColours } from '$lib/canvas/colour';
@@ -61,7 +61,7 @@
 			open={sub ? open.has(e.path) : null}
 			ink={ink(e)}
 			faint={e.stub}
-			action={sub ? { icon: 'subtree', label: `Draw ${e.name} as the root` } : undefined}
+			action={sub ? { text: 'root', label: `Draw ${e.name} as the root` } : undefined}
 			onclick={() => onfly?.(e.path, sub !== null)}
 			ontoggle={() => toggle(e.path)}
 			onaction={() => onroot?.(e.path)}
@@ -73,7 +73,16 @@
 
 <aside class="file-tree" class:expanded>
 	<div class="head">
-		<IconButton icon="sidebar" label="File tree, Cmd or Ctrl and B" pressed={expanded} onclick={() => ontoggle?.()} />
+		<TextButton
+			on={expanded}
+			pressed={expanded}
+			vertical={!expanded}
+			label="File tree, Cmd or Ctrl and B"
+			title="File tree, Cmd or Ctrl and B"
+			onclick={() => ontoggle?.()}
+		>
+			Tree
+		</TextButton>
 		{#if expanded}
 			<nav class="crumbs" aria-label="Rendering root">
 				{#each crumbs as c, i (c.path)}
@@ -107,11 +116,11 @@
 		transition: width var(--dur-2) ease-out;
 	}
 	.file-tree.expanded {
-		width: var(--w-menu-m);
+		width: var(--w-menu-s);
 	}
 	.head {
 		display: flex;
-		align-items: flex-start;
+		align-items: stretch;
 		border-bottom: var(--sep-w) solid var(--border);
 	}
 	.file-tree:not(.expanded) .head {

@@ -2,7 +2,8 @@
 	import type { Snippet } from 'svelte';
 	import { slide } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
-	import Icon, { type IconName } from './Icon.svelte';
+	import Icon from './Icon.svelte';
+	import TextButton from './TextButton.svelte';
 	import { motionMs } from '$lib/theme';
 
 	let {
@@ -24,7 +25,7 @@
 		open?: boolean | null;
 		ink?: string | null;
 		faint?: boolean;
-		action?: { icon: IconName; label: string };
+		action?: { text: string; label: string };
 		onclick?: () => void;
 		ontoggle?: () => void;
 		onaction?: () => void;
@@ -67,9 +68,9 @@
 		{/if}
 		<button class="name" class:faint style:--ink={ink} title={label} onclick={() => onclick?.()}>{label}</button>
 		{#if action}
-			<button class="action" aria-label={action.label} title={action.label} onclick={() => onaction?.()}>
-				<Icon name={action.icon} size={12} />
-			</button>
+			<span class="action">
+				<TextButton label={action.label} title={action.label} onclick={() => onaction?.()}>{action.text}</TextButton>
+			</span>
 		{/if}
 	</div>
 	{#if open && children}
@@ -166,17 +167,11 @@
 	}
 	.action {
 		display: flex;
-		align-items: center;
 		height: 100%;
-		padding: 0 var(--sp-1);
-		color: var(--text-faint);
 		opacity: 0;
 	}
 	.tree-row:hover .action,
-	.action:focus-visible {
+	.action:focus-within {
 		opacity: 1;
-	}
-	.action:hover {
-		color: var(--text);
 	}
 </style>

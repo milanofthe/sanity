@@ -151,8 +151,8 @@
 	--w-menu-s: 190px;
 	--w-menu-m: 280px;
 	--w-menu-l: 440px;
-	--w-rail: var(--toolbar-h);
-	--tree-indent: var(--sp-4);
+	--w-rail: var(--h-row);
+	--tree-indent: var(--sp-3);
 	--tree-guide: var(--border-strong);
 
 	/* Letter spacing, for the one place type is tracked out: a label set in
