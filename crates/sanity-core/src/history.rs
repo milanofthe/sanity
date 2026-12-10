@@ -12,10 +12,11 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use serde::Serialize;
 use crate::process;
 
 /// One commit, as the ticker shows it.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Commit {
     pub sha: String,
     /// Committer time, seconds since the epoch.

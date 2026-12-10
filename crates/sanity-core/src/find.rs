@@ -7,7 +7,7 @@
 //! renderer uses.
 //!
 //! Case insensitive, ASCII only for the folding. A query with non-ASCII
-//! characters still matches, it just matches exactly: lowering `İ` correctly
+//! characters still matches, it just matches exactly: lowering `U+0130` correctly
 //! needs a table, the files this is pointed at are source code, and a wrong
 //! fold is worse than none.
 
@@ -182,7 +182,7 @@ mod tests {
     #[test]
     fn columns_are_characters_not_bytes() {
         // Four two-byte characters, then the needle.
-        let (hits, _) = find_in_text("übüb x", "x", 10);
+        let (hits, _) = find_in_text("\u{fc}b\u{fc}b x", "x", 10);
         assert_eq!(hits, vec![Hit { line: 0, col: 5 }]);
     }
 

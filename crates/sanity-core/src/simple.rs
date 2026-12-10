@@ -353,12 +353,6 @@ mod tests {
     use super::*;
     use crate::wire::{span_kind, span_len};
 
-    fn kinds(f: &FileData, line: usize) -> Vec<u8> {
-        let a = f.span_start[line] as usize;
-        let b = f.span_start[line + 1] as usize;
-        f.spans[a..b].iter().map(|&s| span_kind(s)).collect()
-    }
-
     #[test]
     fn verilog_a_gets_its_own_vocabulary() {
         let src = concat!(
@@ -375,16 +369,16 @@ mod tests {
         assert_eq!(f.line_count(), 7);
         assert_eq!(f.lang_id, 18);
 
-        assert!(kinds(&f, 0).contains(&(Kind::Comment as u8)), "line comment");
-        assert!(kinds(&f, 1).contains(&(Kind::Attribute as u8)), "`include is a directive");
-        assert!(kinds(&f, 1).contains(&(Kind::String as u8)), "the included name is a string");
-        assert!(kinds(&f, 2).contains(&(Kind::Keyword as u8)), "module");
-        assert!(kinds(&f, 3).contains(&(Kind::Type as u8)), "electrical is a discipline");
-        let params = kinds(&f, 4);
+        assert!(f.line_kinds(0).contains(&(Kind::Comment as u8)), "line comment");
+        assert!(f.line_kinds(1).contains(&(Kind::Attribute as u8)), "`include is a directive");
+        assert!(f.line_kinds(1).contains(&(Kind::String as u8)), "the included name is a string");
+        assert!(f.line_kinds(2).contains(&(Kind::Keyword as u8)), "module");
+        assert!(f.line_kinds(3).contains(&(Kind::Type as u8)), "electrical is a discipline");
+        let params = f.line_kinds(4);
         assert!(params.contains(&(Kind::Keyword as u8)), "parameter");
         assert!(params.contains(&(Kind::Type as u8)), "real");
         assert!(params.contains(&(Kind::Number as u8)), "1.0e3");
-        assert!(kinds(&f, 5).contains(&(Kind::Function as u8)), "I(a,b) reads as a call");
+        assert!(f.line_kinds(5).contains(&(Kind::Function as u8)), "I(a,b) reads as a call");
     }
 
     #[test]
@@ -413,7 +407,7 @@ mod tests {
     #[test]
     fn a_string_with_an_escaped_quote_is_one_string() {
         let f = lex("s = \"a\\\"b\";\n", 18, &VERILOG_A);
-        let strings = kinds(&f, 0).iter().filter(|&&k| k == Kind::String as u8).count();
+        let strings = f.line_kinds(0).iter().filter(|&&k| k == Kind::String as u8).count();
         assert_eq!(strings, 1, "the escape must not end the string");
     }
 
@@ -423,7 +417,7 @@ mod tests {
         // the one way a hand written lexer crashes.
         let f = lex("/* never closed\nmore text\n", 18, &VERILOG_A);
         f.validate().unwrap();
-        assert!(kinds(&f, 0).contains(&(Kind::Comment as u8)));
+        assert!(f.line_kinds(0).contains(&(Kind::Comment as u8)));
     }
 
     #[test]
@@ -455,15 +449,15 @@ mod tests {
         f.validate().unwrap();
         assert_eq!(f.line_count(), 6);
 
-        assert!(kinds(&f, 0).contains(&(Kind::Comment as u8)), "a star in column one");
-        let source = kinds(&f, 1);
+        assert!(f.line_kinds(0).contains(&(Kind::Comment as u8)), "a star in column one");
+        let source = f.line_kinds(1);
         assert_eq!(source[0], Kind::Function as u8, "V1 is the instance name");
         assert!(source.contains(&(Kind::Keyword as u8)), "DC is a value kind");
         assert!(source.contains(&(Kind::Number as u8)), "1.3");
-        assert!(kinds(&f, 2).contains(&(Kind::Number as u8)), "1k is a number with a suffix");
-        assert!(kinds(&f, 3).contains(&(Kind::Comment as u8)), "a semicolon comments the rest");
-        assert!(kinds(&f, 4).contains(&(Kind::Keyword as u8)), ".model is a dot command");
-        assert!(kinds(&f, 5).contains(&(Kind::Keyword as u8)), ".end is a dot command");
+        assert!(f.line_kinds(2).contains(&(Kind::Number as u8)), "1k is a number with a suffix");
+        assert!(f.line_kinds(3).contains(&(Kind::Comment as u8)), "a semicolon comments the rest");
+        assert!(f.line_kinds(4).contains(&(Kind::Keyword as u8)), ".model is a dot command");
+        assert!(f.line_kinds(5).contains(&(Kind::Keyword as u8)), ".end is a dot command");
     }
 
     #[test]
@@ -471,7 +465,7 @@ mod tests {
         // The rule that makes SPICE different from everything else, and the
         // one that would silently comment out half a file if it were wrong.
         let f = lex("R1 1 0 {2*rval}\n", 19, &SPICE);
-        let k = kinds(&f, 0);
+        let k = f.line_kinds(0);
         assert!(
             !k.contains(&(Kind::Comment as u8)),
             "a star inside an expression is not a comment: {k:?}"
@@ -481,9 +475,9 @@ mod tests {
     #[test]
     fn a_leading_dot_number_is_a_number_not_a_command() {
         let f = lex("V1 1 0 .5\n", 19, &SPICE);
-        assert!(kinds(&f, 0).contains(&(Kind::Number as u8)));
+        assert!(f.line_kinds(0).contains(&(Kind::Number as u8)));
         assert!(
-            !kinds(&f, 0).contains(&(Kind::Keyword as u8)),
+            !f.line_kinds(0).contains(&(Kind::Keyword as u8)),
             "`.5` must not be read as a dot command"
         );
     }
@@ -495,7 +489,7 @@ mod tests {
         for src in [".TRAN 1n 10n\n", ".tran 1n 10n\n"] {
             let f = lex(src, 19, &SPICE);
             assert!(
-                kinds(&f, 0).contains(&(Kind::Keyword as u8)),
+                f.line_kinds(0).contains(&(Kind::Keyword as u8)),
                 "{src:?} should start with a command"
             );
         }

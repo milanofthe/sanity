@@ -441,12 +441,8 @@ fn rotation(b: &[u8]) -> u32 {
 
 fn page_count(b: &[u8]) -> u32 {
     let mut best = 0u32;
-    let mut at = 0usize;
-    while let Some(found) = find(b, b"/Type", at) {
-        at = found + 5;
-        let rest = &b[at..b.len().min(at + 16)];
-        let after = rest.iter().position(|c| !c.is_ascii_whitespace()).unwrap_or(0);
-        if !rest[after..].starts_with(b"/Pages") {
+    for (found, tail) in types(b) {
+        if !tail.starts_with(b"/Pages") {
             continue;
         }
         // The object this appears in, so a `/Count` from anywhere else cannot
@@ -462,18 +458,20 @@ fn page_count(b: &[u8]) -> u32 {
     }
     // No page tree in the clear. Counting page objects is the fallback, and
     // 0 when there are none of those either.
-    let mut pages = 0u32;
+    types(b)
+        .filter(|(_, tail)| tail.starts_with(b"/Page") && !tail.starts_with(b"/Pages"))
+        .count() as u32
+}
+
+fn types(b: &[u8]) -> impl Iterator<Item = (usize, &[u8])> + '_ {
     let mut at = 0usize;
-    while let Some(found) = find(b, b"/Type", at) {
+    std::iter::from_fn(move || {
+        let found = find(b, b"/Type", at)?;
         at = found + 5;
         let rest = &b[at..b.len().min(at + 16)];
         let after = rest.iter().position(|c| !c.is_ascii_whitespace()).unwrap_or(0);
-        let tail = &rest[after..];
-        if tail.starts_with(b"/Page") && !tail.starts_with(b"/Pages") {
-            pages += 1;
-        }
-    }
-    pages
+        Some((found, &rest[after..]))
+    })
 }
 
 /// Width and height in points, from the first `/MediaBox`. Documents whose
@@ -656,13 +654,13 @@ mod tests {
         // And is still sized as one A4 page rather than as nothing.
         let m = Media::Document { pages: 0, w: 0, h: 0 };
         assert_eq!(m.pixels(), 595 * 842);
-        assert!((m.aspect() - 595.0 / 842.0).abs() < 1e-6);
+        assert_eq!(m.aspect(), 595.0 / 842.0);
     }
 
     #[test]
     fn size_and_shape_come_out_of_the_header() {
         let wide = Media::Image { w: 1600, h: 900 };
-        assert!((wide.aspect() - 16.0 / 9.0).abs() < 1e-6);
+        assert_eq!(wide.aspect(), 16.0 / 9.0);
         assert_eq!(wide.pixels(), 1_440_000);
         // A page is portrait, and three pages are three times the area.
         let doc = Media::Document { pages: 3, w: 595, h: 842 };

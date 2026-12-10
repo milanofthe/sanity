@@ -833,7 +833,7 @@ mod tests {
     #[test]
     fn multibyte_counts_as_characters_not_bytes() {
         // Four characters, ten bytes.
-        assert_eq!(line_metrics("aäöü").0, 4);
+        assert_eq!(line_metrics("a\u{e4}\u{f6}\u{fc}").0, 4);
     }
 
     #[test]

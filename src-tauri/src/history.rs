@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use sanity_core::history::{self, Side, Source};
+use sanity_core::history::{self, Commit, Side, Source};
 use sanity_core::scan;
 use sanity_core::wire::{encode, FLAG_BINARY};
 use serde::Serialize;
@@ -13,15 +13,6 @@ use tauri::ipc::Response;
 use tauri::State;
 
 use crate::{file_info, pack_payloads, AppState, FileInfo, Locked};
-
-/// One commit as the ticker shows it.
-#[derive(Debug, Clone, Serialize)]
-pub struct CommitInfo {
-    sha: String,
-    time: i64,
-    author: String,
-    subject: String,
-}
 
 /// Payloads of blobs already read, by blob id.
 ///
@@ -46,15 +37,12 @@ pub async fn history_log(
     skip: usize,
     limit: usize,
     state: State<'_, AppState>,
-) -> Result<Vec<CommitInfo>, String> {
+) -> Result<Vec<Commit>, String> {
     let root = state.repo.locked().root.clone();
     if root.as_os_str().is_empty() {
         return Ok(Vec::new());
     }
-    Ok(history::commits(&root, skip, limit)
-        .into_iter()
-        .map(|c| CommitInfo { sha: c.sha, time: c.time, author: c.author, subject: c.subject })
-        .collect())
+    Ok(history::commits(&root, skip, limit))
 }
 
 /// What the canvas has to change to go from `from` to `to`, each a commit or

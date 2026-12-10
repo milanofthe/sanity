@@ -183,12 +183,6 @@ mod tests {
     use crate::lang::grammar_for_extension;
     use crate::wire::{span_col, span_kind, span_len};
 
-    fn kinds_on_line(f: &FileData, line: usize) -> Vec<u8> {
-        let s = f.span_start[line] as usize;
-        let e = f.span_start[line + 1] as usize;
-        f.spans[s..e].iter().map(|&x| span_kind(x)).collect()
-    }
-
     #[test]
     fn rust_gets_keywords_strings_and_comments() {
         let g = grammar_for_extension("rs").unwrap();
@@ -198,9 +192,9 @@ mod tests {
         assert_eq!(f.line_count(), 4);
         assert_eq!(f.lang_id, g.id);
 
-        assert!(kinds_on_line(&f, 0).contains(&(Kind::Comment as u8)), "comment on line 0");
-        assert!(kinds_on_line(&f, 1).contains(&(Kind::Keyword as u8)), "fn is a keyword");
-        let line2 = kinds_on_line(&f, 2);
+        assert!(f.line_kinds(0).contains(&(Kind::Comment as u8)), "comment on line 0");
+        assert!(f.line_kinds(1).contains(&(Kind::Keyword as u8)), "fn is a keyword");
+        let line2 = f.line_kinds(2);
         assert!(line2.contains(&(Kind::Keyword as u8)), "let is a keyword");
         assert!(line2.contains(&(Kind::String as u8)), "string literal");
     }
@@ -219,9 +213,9 @@ mod tests {
         let f = tokenize(src, g);
         f.validate().unwrap();
         assert!(
-            kinds_on_line(&f, 1).contains(&(Kind::Keyword as u8)),
+            f.line_kinds(1).contains(&(Kind::Keyword as u8)),
             "const inside a script block has to be a keyword: {:?}",
-            kinds_on_line(&f, 1)
+            f.line_kinds(1)
         );
     }
 
@@ -237,11 +231,11 @@ mod tests {
         f.validate().unwrap();
 
         assert!(
-            kinds_on_line(&f, 0).contains(&(Kind::Keyword as u8)),
+            f.line_kinds(0).contains(&(Kind::Keyword as u8)),
             "a heading has to stand out: {:?}",
-            kinds_on_line(&f, 0)
+            f.line_kinds(0)
         );
-        let prose = kinds_on_line(&f, 2);
+        let prose = f.line_kinds(2);
         assert!(
             prose.iter().any(|&k| k != Kind::Plain as u8),
             "emphasis and code spans have to be marked: {prose:?}"
@@ -254,9 +248,9 @@ mod tests {
         let src = "text\n\n```rust\nfn main() {}\n```\n";
         let f = tokenize(src, g);
         assert!(
-            kinds_on_line(&f, 3).contains(&(Kind::Keyword as u8)),
+            f.line_kinds(3).contains(&(Kind::Keyword as u8)),
             "fn inside a rust fence has to be a keyword: {:?}",
-            kinds_on_line(&f, 3)
+            f.line_kinds(3)
         );
     }
 
@@ -269,11 +263,11 @@ mod tests {
         let f = tokenize(src, g);
         f.validate().unwrap();
         assert!(
-            kinds_on_line(&f, 0).contains(&(Kind::Type as u8)),
+            f.line_kinds(0).contains(&(Kind::Type as u8)),
             "the div outside the php block is a tag: {:?}",
-            kinds_on_line(&f, 0)
+            f.line_kinds(0)
         );
-        let code = kinds_on_line(&f, 2);
+        let code = f.line_kinds(2);
         assert!(code.contains(&(Kind::Keyword as u8)), "function is a keyword: {code:?}");
         assert!(code.contains(&(Kind::String as u8)), "string literal: {code:?}");
     }
@@ -284,8 +278,8 @@ mod tests {
         let src = "<?xml version=\"1.0\"?>\n<!-- a note -->\n<root id=\"x\">text</root>\n";
         let f = tokenize(src, g);
         f.validate().unwrap();
-        assert!(kinds_on_line(&f, 1).contains(&(Kind::Comment as u8)), "comment on line 1");
-        let el = kinds_on_line(&f, 2);
+        assert!(f.line_kinds(1).contains(&(Kind::Comment as u8)), "comment on line 1");
+        let el = f.line_kinds(2);
         assert!(el.contains(&(Kind::Type as u8)), "root is a tag: {el:?}");
         assert!(el.contains(&(Kind::String as u8)), "attribute value: {el:?}");
     }
@@ -296,10 +290,10 @@ mod tests {
         let src = "// a note\npublic class A {\n  String s = \"hi\";\n}\n";
         let f = tokenize(src, g);
         f.validate().unwrap();
-        assert!(kinds_on_line(&f, 0).contains(&(Kind::Comment as u8)), "comment on line 0");
-        let decl = kinds_on_line(&f, 1);
+        assert!(f.line_kinds(0).contains(&(Kind::Comment as u8)), "comment on line 0");
+        let decl = f.line_kinds(1);
         assert!(decl.contains(&(Kind::Keyword as u8)), "public and class: {decl:?}");
-        let field = kinds_on_line(&f, 2);
+        let field = f.line_kinds(2);
         assert!(field.contains(&(Kind::Type as u8)), "String is a type: {field:?}");
         assert!(field.contains(&(Kind::String as u8)), "string literal: {field:?}");
     }
@@ -313,12 +307,12 @@ mod tests {
         let src = "fun f(x: Int) {\n  if (x > 1) return\n  for (i in 0..x) println(\"s\")\n  val t = 1.5\n}\n";
         let f = tokenize(src, g);
         f.validate().unwrap();
-        assert!(kinds_on_line(&f, 0).contains(&(Kind::Keyword as u8)), "fun is a keyword");
-        assert!(kinds_on_line(&f, 1).contains(&(Kind::Keyword as u8)), "if is a keyword");
-        let each = kinds_on_line(&f, 2);
+        assert!(f.line_kinds(0).contains(&(Kind::Keyword as u8)), "fun is a keyword");
+        assert!(f.line_kinds(1).contains(&(Kind::Keyword as u8)), "if is a keyword");
+        let each = f.line_kinds(2);
         assert!(each.contains(&(Kind::Keyword as u8)), "for is a keyword: {each:?}");
         assert!(each.contains(&(Kind::String as u8)), "string literal: {each:?}");
-        assert!(kinds_on_line(&f, 3).contains(&(Kind::Number as u8)), "a float is a number");
+        assert!(f.line_kinds(3).contains(&(Kind::Number as u8)), "a float is a number");
     }
 
     #[test]
@@ -329,16 +323,16 @@ mod tests {
         let src = "% a note\n\\documentclass{article}\n\\begin{align}\n  x^2\n\\end{align}\n";
         let f = tokenize(src, g);
         f.validate().unwrap();
-        assert!(kinds_on_line(&f, 0).contains(&(Kind::Comment as u8)), "percent starts a comment");
+        assert!(f.line_kinds(0).contains(&(Kind::Comment as u8)), "percent starts a comment");
         assert!(
-            kinds_on_line(&f, 1).contains(&(Kind::Keyword as u8)),
+            f.line_kinds(1).contains(&(Kind::Keyword as u8)),
             "documentclass is structure: {:?}",
-            kinds_on_line(&f, 1)
+            f.line_kinds(1)
         );
         assert!(
-            kinds_on_line(&f, 2).contains(&(Kind::Type as u8)),
+            f.line_kinds(2).contains(&(Kind::Type as u8)),
             "the environment name is a type: {:?}",
-            kinds_on_line(&f, 2)
+            f.line_kinds(2)
         );
     }
 
