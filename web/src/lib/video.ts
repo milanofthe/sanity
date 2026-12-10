@@ -167,7 +167,6 @@ export interface ReplaySource {
   caption(index: number): { meta: string; subject: string };
 }
 
-/** The commit line of `commit`: the date and the short id, and the subject. */
 export function commitLine(commit: Commit | undefined): { meta: string; subject: string } {
   if (!commit) return { meta: '', subject: 'working tree' };
   const day = new Date(commit.time * 1000).toISOString().slice(0, 10);
@@ -238,8 +237,6 @@ export async function renderReplay(
   return sink.close(keep);
 }
 
-/** Play `plan` from `source` on the canvas, taken over at `width` by `height`
- *  and drawn at `fps`, handing each frame to `frame` as it is drawn. */
 export async function playReplay(
   app: CanvasApp,
   plan: ReplayPlan,
