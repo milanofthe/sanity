@@ -8,7 +8,7 @@ import { Camera } from '$lib/canvas/camera';
 import { advanceClock, clock, holdClock, releaseClock } from '$lib/canvas/clock';
 import {
   computeLayout, layoutStats, passesUsed, statsOf,
-  type FileEntry, type FileNode, type Layout,
+  type FileEntry, type FileNode, type Layout, type LayoutStats,
 } from '$lib/canvas/layout/tree';
 import { decodeFile, type FileData } from '$lib/canvas/data/wire';
 import { createContext } from '$lib/canvas/renderer/gl';
@@ -236,7 +236,7 @@ export class CanvasApp {
   onContextMenu: ((at: { x: number; y: number; path: string | null }) => void) | null = null;
 
   private fill = 0;
-  layoutRun = { passes: 0, ms: 0 };
+  freshLayout: { stats: LayoutStats; passes: number; ms: number } | null = null;
   private frameMs = 16.7;
   stats: CanvasStats = {
     files: 0, totalLines: 0, visibleFiles: 0, lod: 'structure', pxPerLine: 0,
@@ -364,8 +364,9 @@ export class CanvasApp {
       filling,
     );
     this.nodeByPath = new Map(this.layout.files.map((f) => [f.path, f]));
-    this.fill = statsOf(this.layout).fill;
-    this.layoutRun = { passes: passesUsed, ms: performance.now() - t0 };
+    const stats = statsOf(this.layout);
+    this.fill = stats.fill;
+    if (!this.layout.continued) this.freshLayout = { stats, passes: passesUsed, ms: performance.now() - t0 };
 
     if (reuse && this.scene) {
       // Only the panels whose texture content actually changed come back, and

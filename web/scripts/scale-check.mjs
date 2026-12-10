@@ -79,7 +79,7 @@ for (const n of SIZES) {
     const k = Math.sqrt(Math.min(1, 1000 / app.layout.files.length));
     const some = await at(fit / k, root.w / 2, root.h / 2);
     const all = await at(fit, root.w / 2, root.h / 2);
-    return { empty, one, some, all, tex: app.scene.textures.stats().bytes, layoutMs: app.layoutRun.ms };
+    return { empty, one, some, all, tex: app.scene.textures.stats().bytes, layoutMs: app.freshLayout.ms };
   });
 
   const f = (x) =>

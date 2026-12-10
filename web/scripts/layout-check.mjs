@@ -93,16 +93,13 @@ for (const { cfg, fill: minFill, bloat: maxBloat } of CASES) {
   await page.waitForFunction(() => Boolean(window.__sanity), null, { timeout: 60000 });
   await settled(page);
   await page.waitForTimeout(1200);
-  const measured = await page.evaluate(() => {
-    const { app, layoutStats } = window.__sanity;
-    return app.layout ? { st: layoutStats(app.layout), run: app.layoutRun } : null;
-  });
+  const measured = await page.evaluate(() => window.__sanity.app.freshLayout);
   if (!measured) {
     console.log(`${cfg.padEnd(24)} NO STATS`);
     failures++;
     continue;
   }
-  const { st, run } = measured;
+  const { stats: st, passes, ms } = measured;
   const problems = [];
   if (st.overlaps !== 0) problems.push(`overlaps=${st.overlaps}`);
   if (st.offGrid !== 0) problems.push(`offgrid=${st.offGrid}`);
@@ -137,7 +134,7 @@ for (const { cfg, fill: minFill, bloat: maxBloat } of CASES) {
       `mean cols ${st.meanCols.toFixed(1)} · ` +
       `bloat p95 ${st.bloatP95.toFixed(2)} · bloat max ${st.bloatMax.toFixed(2)} · ` +
       `short share ${st.shortShare.toFixed(2)} · breaks ${st.breaks.toFixed(1)} · ` +
-      `inflation ${st.inflation.toFixed(2)} · passes ${run.passes} · ${run.ms.toFixed(0)} ms` +
+      `inflation ${st.inflation.toFixed(2)} · passes ${passes} · ${ms.toFixed(0)} ms` +
       (st.overlaps > 0
         ? ` · worst ${st.worstOverlap.path} ${st.worstOverlap.children} kids in ` +
           `${st.worstOverlap.cellsW}x${st.worstOverlap.cellsH} cells`
