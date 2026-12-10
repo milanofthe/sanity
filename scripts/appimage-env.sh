@@ -16,12 +16,12 @@
 # x264 is GPL and H.264 is patent encumbered, which an MIT licensed download
 # should not take on without someone deciding to.
 #
-#   env $(bash scripts/appimage-gstreamer.sh target/gstreamer) \
+#   env $(bash scripts/appimage-env.sh target/gstreamer) \
 #     NO_STRIP=true npx tauri build --bundles appimage
 #
-# Prints the two variables the plugin reads as NAME=value lines, which is what
-# both `env` and $GITHUB_ENV take. (NO_STRIP is for Arch, whose libraries the
-# strip inside linuxdeploy cannot read; CI does without it.)
+# Prints the variables the plugin and linuxdeploy read as NAME=value lines,
+# which is what both `env` and $GITHUB_ENV take. (NO_STRIP is for Arch, whose
+# libraries the strip inside linuxdeploy cannot read; CI does without it.)
 set -euo pipefail
 
 out="${1:?usage: $0 <output directory>}"
@@ -70,3 +70,4 @@ if [ -n "${scanner:-}" ]; then cp "$scanner" "$out/helpers/"; fi
 out="$(cd "$out" && pwd)"
 echo "GSTREAMER_PLUGINS_DIR=$out/plugins"
 echo "GSTREAMER_HELPERS_DIR=$out/helpers"
+echo "LINUXDEPLOY_EXCLUDED_LIBRARIES=libwayland-client.so.0;libwayland-cursor.so.0;libwayland-egl.so.1;libwayland-server.so.0"

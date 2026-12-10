@@ -1161,7 +1161,7 @@ fn prefer_software_compositing() {
 /// Keep the AppImage's GStreamer out of the system's plugin registry.
 ///
 /// The AppImage carries its own GStreamer and a handful of plugins (see
-/// scripts/appimage-gstreamer.sh), and GStreamer caches what it found in one
+/// scripts/appimage-env.sh), and GStreamer caches what it found in one
 /// registry file per user and architecture, the same file the system's
 /// GStreamer uses. Each would find the other's plugins missing and rewrite it,
 /// so every media application on the machine rescanned after sanity ran, and

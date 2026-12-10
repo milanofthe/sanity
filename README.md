@@ -134,7 +134,7 @@ that is `libwebkit2gtk-4.1-dev librsvg2-dev patchelf file`, and on Arch
 pkg-config error rather than anything about this project.
 
 The AppImage carries the few GStreamer plugins WebKitGTK encodes the history
-video with, which `scripts/appimage-gstreamer.sh` picks. On Debian and Ubuntu
+video with, which `scripts/appimage-env.sh` picks. On Debian and Ubuntu
 they come from
 `gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad`,
 on Arch from `gst-plugins-base gst-plugins-good gst-plugins-bad`.
