@@ -190,6 +190,52 @@ if (wrong === 0) {
   console.log(`ok    all ${previews.length} previews draw their own theme's panel and ground`);
 }
 
+const OPEN_FRAMES = [0, 1, 2, 3, 5, 8];
+let during = 0;
+for (const frames of OPEN_FRAMES) {
+  await page.goto(`${base}/?${src}`, { waitUntil: 'commit' });
+  await page.waitForFunction(() => window.__sanity?.app?.scene?.rasterBusy(), null, {
+    timeout: 180000,
+  });
+  const busy = await page.evaluate(async (n) => {
+    for (let i = 0; i < n; i++) await new Promise((r) => requestAnimationFrame(r));
+    const { ui } = await import('/src/lib/state/ui.svelte.ts');
+    const { THEMES } = await import('/src/lib/theme.ts');
+    const now = document.documentElement.getAttribute('data-theme');
+    const busy = window.__sanity.app.scene.rasterBusy();
+    ui.setTheme(THEMES.find((t) => t.id !== now).id);
+    return busy;
+  }, frames);
+  if (busy) during++;
+  await page.waitForFunction(
+    () => {
+      const t = document.querySelector('footer')?.textContent ?? '';
+      return t.length > 0 && !t.includes('indexing');
+    },
+    null,
+    { timeout: 180000 },
+  );
+  await settled(page);
+  await page.evaluate(() => window.__sanity.app.fit(0));
+  await frameOnScreen(page);
+  const r = await page.evaluate(async () => {
+    const { readPalette } = await import('/src/lib/theme.ts');
+    const app = window.__sanity.app;
+    return {
+      drawn: app.scene.stats.visibleFiles,
+      files: app.layout.files.length,
+      bg: app.pal.surface.bg,
+      want: readPalette().surface.bg,
+    };
+  });
+  const line = `switched ${frames} frames into the writes${busy ? '' : ' (after them)'}: ` +
+    `${r.drawn} of ${r.files} panels drawn`;
+  if (r.drawn !== r.files) fail(line);
+  else if (r.bg !== r.want) fail(`${line}, but in the colours of the theme before`);
+  else console.log(`ok    ${line}`);
+}
+if (during === 0) fail('no switch landed while the overviews were being written');
+
 await browser.close();
 console.log(failures === 0 ? '\nevery theme is complete and legible' : `\n${failures} check(s) failed`);
 process.exit(failures === 0 ? 0 : 1);

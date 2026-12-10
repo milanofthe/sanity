@@ -1152,21 +1152,13 @@ export class Scene {
     this.ovFlat = new Float32Array(pal.token.length * 3);
     this.writeKindFlat();
     this.textures.setColors(pal.overview);
-    const pool = this.pool;
     for (const f of this.files.values()) {
       if (f.node.stub) continue;
       // Every base again, on the workers when there are some: a theme
       // switch on a hundred thousand files would otherwise hold the window
       // for half a minute. Each panel keeps its old colours until its new
       // ones are in.
-      if (pool) {
-        this.textures.writeAsync(pool, f.slot, f.data, f.node.geom.cols, f.rows, () => {
-          this.invalidateTiles(f);
-          this.onChange?.();
-        });
-      } else {
-        this.textures.write(f.slot, f.data, f.node.geom.cols, f.rows);
-      }
+      this.writeBase(f);
       if (f.detail) this.textures.write(f.detail, f.data, f.node.geom.cols, f.rows);
     }
     this.textures.finalize();
@@ -1199,12 +1191,8 @@ export class Scene {
     // so a row of the texture is a row of the panel either way.
     const slot = this.textures.allocate(rows[data.lineCount], BASE_LEVEL);
     node.layer = slot.layer;
-    const pool = this.pool;
-    if (!pool) this.textures.write(slot, data, node.geom.cols, rows);
-    this.tiles.invalidate(node.x, node.y, node.w, node.h);
-    if (this.rest) this.rest.dirty = true;
     const f: SceneFile = {
-      node, data, slot, detail: null, rows, ready: !pool, since: Infinity, shownMark: 0, state: aggregateState(data),
+      node, data, slot, detail: null, rows, ready: false, since: Infinity, shownMark: 0, state: aggregateState(data),
       family: familyOf(data.langId),
       anim: this.animFor(node),
       wroteRows: rows[data.lineCount], wroteCols: node.geom.cols,
@@ -1214,13 +1202,22 @@ export class Scene {
       waited: 0,
     };
     this.add(node.path, f);
-    if (pool) {
-      this.textures.writeAsync(pool, slot, data, node.geom.cols, rows, () => {
-        f.ready = true;
-        this.invalidateTiles(f);
-        this.onChange?.();
-      });
+    this.writeBase(f);
+  }
+
+  private writeBase(f: SceneFile): void {
+    const pool = this.pool;
+    if (!pool) {
+      this.textures.write(f.slot, f.data, f.node.geom.cols, f.rows);
+      f.ready = true;
+      this.invalidateTiles(f);
+      return;
     }
+    this.textures.writeAsync(pool, f.slot, f.data, f.node.geom.cols, f.rows, () => {
+      f.ready = true;
+      this.invalidateTiles(f);
+      this.onChange?.();
+    });
   }
 
   /** Rasterises the base overviews of a project being opened; see
