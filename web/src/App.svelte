@@ -8,7 +8,9 @@
 	import Canvas from './Canvas.svelte';
 	import StatusBar from './StatusBar.svelte';
 	import ExportVideo from './ExportVideo.svelte';
-	import type { CanvasApp, CanvasStats } from '$lib/canvas/app';
+	import FileTree from './FileTree.svelte';
+	import type { CanvasApp, CanvasStats, LaidOutTree } from '$lib/canvas/app';
+	import { folderName } from '$lib/filetree';
 	import { project } from '$lib/state/project.svelte';
 	import { ui } from '$lib/state/ui.svelte';
 	import { history } from '$lib/state/history.svelte';
@@ -29,6 +31,7 @@
 
 	let app = $state<CanvasApp | undefined>();
 	let stats = $state<CanvasStats | null>(null);
+	let tree = $state.raw<LaidOutTree | null>(null);
 	let busy = $state(false);
 	let error = $state<string | null>(null);
 	let ctx = $state<{ x: number; y: number; path: string | null } | null>(null);
@@ -87,7 +90,9 @@
 	// Re-open the scene whenever the set of drawn types changes. The layout is
 	// a pure function of the file list, so this is the whole implementation of
 	// the view picker: change what is in the list and lay it out again.
-	let modeKey = $derived(project.groups.map((g) => `${g.id}:${g.mode}`).join(','));
+	let modeKey = $derived(
+		`${project.groups.map((g) => `${g.id}:${g.mode}`).join(',')}|${project.viewRoot}`
+	);
 
 	/**
 	 * Lay the scene out again.
@@ -102,10 +107,21 @@
 		if (fixtureLoaded()) openFixture(app, keepView);
 		else if (loadedRoot()) openLoaded(app, keepView);
 		else openSynthetic(app, false, keepView);
+		if (project.viewRoot && tree?.root.children.length === 0) {
+			setRoot('');
+			return;
+		}
 		// A rebuild replaces the scene, and with it what it knows about the
 		// query. Without this, a save while searching left the field filled and
 		// the canvas unfiltered.
 		if (query) onSearch(query);
+	}
+
+	function setRoot(dir: string) {
+		project.setViewRoot(dir);
+		lastModeKey = modeKey;
+		rebuild();
+		app?.fit();
 	}
 
 	// Only when the picker's own key actually changed. The groups array is
@@ -184,7 +200,7 @@
 			await loadRepo(target);
 			await loadHistory();
 			// A fresh project is fitted; everything after this keeps the view.
-			lastModeKey = project.groups.map((g) => `${g.id}:${g.mode}`).join(',');
+			lastModeKey = modeKey;
 			rebuild(false);
 			app.fit();
 		} catch (e) {
@@ -223,7 +239,7 @@
 		error = null;
 		try {
 			await loadFixture(`demo/${id}`, { root: id, demo: true });
-			lastModeKey = project.groups.map((g) => `${g.id}:${g.mode}`).join(',');
+			lastModeKey = modeKey;
 			rebuild(false);
 			app.fit();
 			rememberDemo(id);
@@ -391,6 +407,11 @@
 			toolbar?.focusSearch();
 			return;
 		}
+		if ((e.metaKey || e.ctrlKey) && e.key === 'b') {
+			e.preventDefault();
+			ui.setSidebar(!ui.sidebar);
+			return;
+		}
 		// With a modifier held these belong to the system: Cmd and an arrow
 		// is the start or end of a line, Alt and an arrow a word.
 		if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -435,14 +456,27 @@
 	{busy}
 	onhistory={(i) => app && historyGo(app, i)}
 />
-<Canvas
-	bind:app
-	onstats={(s) => (stats = s)}
-	oncontext={(lost) => (contextLost = lost)}
-	onhover={(path) => (hover = path)}
-	onopenfile={openFile}
-	oncontextmenu={(at) => (ctx = at)}
-/>
+<div class="body" class:with-tree={ui.sidebar && !ui.narrow}>
+	{#if ui.sidebar && !ui.narrow}
+		<FileTree
+			{tree}
+			root={project.viewRoot}
+			name={folderName(project.root) || 'project'}
+			onfly={(path, folder) => (folder ? app?.focusDir(path) : app?.focusFile(path))}
+			onroot={setRoot}
+			onfit={() => app?.fit()}
+		/>
+	{/if}
+	<Canvas
+		bind:app
+		onstats={(s) => (stats = s)}
+		oncontext={(lost) => (contextLost = lost)}
+		onhover={(path) => (hover = path)}
+		onopenfile={openFile}
+		oncontextmenu={(at) => (ctx = at)}
+		onlayout={(t) => (tree = t)}
+	/>
+</div>
 <StatusBar {stats} {hover} {error} {notice} {contextLost} onresync={() => void resyncWatch()} />
 
 <ContextMenu x={ctx?.x ?? 0} y={ctx?.y ?? 0} open={ctx !== null} onclose={() => (ctx = null)}>
@@ -536,3 +570,14 @@
 	onclose={() => (videoOpen = false)}
 	ondone={(to) => say(`wrote ${to}`)}
 />
+
+<style>
+	.body {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		min-height: 0;
+	}
+	.body.with-tree {
+		grid-template-columns: auto minmax(0, 1fr);
+	}
+</style>

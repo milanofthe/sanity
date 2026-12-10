@@ -22,7 +22,9 @@
 		| 'video'
 		| 'minus'
 		| 'plus'
-		| 'check';
+		| 'check'
+		| 'sidebar'
+		| 'subtree';
 
 	const paths: Record<IconName, string> = {
 		'chevron-down': 'M4 6.5 8 10.5 12 6.5',
@@ -40,7 +42,9 @@
 		video: 'M1.5 4h9v8h-9zM10.5 7 14.5 4.5v7L10.5 9',
 		minus: 'M3.5 8h9',
 		plus: 'M3.5 8h9M8 3.5v9',
-		check: 'M3 8.5 6.5 12 13 4.5'
+		check: 'M3 8.5 6.5 12 13 4.5',
+		sidebar: 'M2 2.5h12v11H2zM6 2.5v11',
+		subtree: 'M2.5 2.5h11v11h-11zM5.5 5.5h5v5h-5z'
 	};
 
 	let {

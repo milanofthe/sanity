@@ -15,6 +15,7 @@
 	import Segmented from '$lib/ui/Segmented.svelte';
 	import Switch from '$lib/ui/Switch.svelte';
 	import { familyOf } from '$lib/canvas/language';
+	import { dataColour } from '$lib/theme';
 	import { project, VIEW_MODES, type ViewMode } from '$lib/state/project.svelte';
 	import { ui } from '$lib/state/ui.svelte';
 
@@ -46,7 +47,7 @@
 	const familyColour = (lang: number | undefined) => {
 		const family = familyOf(lang ?? 0);
 		return family >= 0 && (lang ?? 0) > 0
-			? `var(--data-${family + 1})`
+			? dataColour(family)
 			: 'var(--reduced-ink)';
 	};
 </script>

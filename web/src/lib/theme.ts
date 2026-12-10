@@ -93,6 +93,10 @@ const OVERVIEW_OVERRIDES: Partial<Record<number, string>> = {
 /** The theme's six data hues, which everything coloured derives from. */
 const DATA_VARS = ['--data-1', '--data-2', '--data-3', '--data-4', '--data-5', '--data-6'];
 
+export function dataColour(hue: number): string {
+  return `var(${DATA_VARS[hue]})`;
+}
+
 const SURFACE_VARS = {
   bg: '--canvas-bg',
   panelBg: '--panel-bg',

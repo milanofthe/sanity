@@ -8,6 +8,7 @@
 	import MenuItem from '$lib/ui/MenuItem.svelte';
 	import MenuSection from '$lib/ui/MenuSection.svelte';
 	import SanityMark from '$lib/ui/SanityMark.svelte';
+	import IconButton from '$lib/ui/IconButton.svelte';
 	import ThemePreview from '$lib/ui/ThemePreview.svelte';
 	import Choice from '$lib/ui/Choice.svelte';
 	import Search from '$lib/ui/Search.svelte';
@@ -21,6 +22,7 @@
 	import { THEMES } from '$lib/theme';
 	import type { DemoRepo } from '$lib/sources/demo';
 	import { inTauri } from '$lib/sources/tauri';
+	import { folderName } from '$lib/filetree';
 
 	let {
 		onopen,
@@ -75,7 +77,6 @@
 	 *  where it came from. */
 	const REPO_URL = 'https://github.com/milanofthe/sanity';
 
-	const short = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 	/** Thousands as k, so a hint stays a hint. */
 	const kilo = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}k` : `${n}`);
 	const shown = $derived(demos.find((d) => project.demo && d.id === project.root) ?? null);
@@ -85,6 +86,14 @@
 </script>
 
 <header>
+	{#if !ui.narrow}
+		<IconButton
+			icon="sidebar"
+			label="File tree, Cmd or Ctrl and B"
+			pressed={ui.sidebar}
+			onclick={() => ui.setSidebar(!ui.sidebar)}
+		/>
+	{/if}
 	<div class="brand" title={project.root || 'no project open'}>
 		<SanityMark height={15} />
 	</div>
@@ -118,7 +127,7 @@
 			<MenuSection title="Recent">
 				{#each recent.roots as path (path)}
 					<MenuItem
-						label={short(path)}
+						label={folderName(path)}
 						hint={path === project.root ? 'open' : ''}
 						checked={path === project.root}
 						onclick={() => { ui.openMenu = null; onreload?.(path); }}

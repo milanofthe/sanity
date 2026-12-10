@@ -16,6 +16,7 @@ const TINT_KEY = 'sanity.tintLanguages';
 const LABELS_KEY = 'sanity.dirLabels';
 const FOLLOW_KEY = 'sanity.historyFollow';
 const EXPAND_KEY = 'sanity.expandDocuments';
+const SIDEBAR_KEY = 'sanity.sidebar';
 
 function storedFlag(key: string, fallback = false): boolean {
 	try {
@@ -78,6 +79,7 @@ class UiState {
 	 * page is what says which document it is, and the rest is reading.
 	 */
 	expandDocuments = $state(storedFlag(EXPAND_KEY));
+	sidebar = $state(storedFlag(SIDEBAR_KEY, true));
 
 	/**
 	 * Draws the canvas in the colours the document has now, at once; set by
@@ -144,6 +146,11 @@ class UiState {
 		this.historyFollow = on;
 		storeFlag(FOLLOW_KEY, on);
 		recent.set({ historyFollow: on });
+	}
+
+	setSidebar(on: boolean) {
+		this.sidebar = on;
+		storeFlag(SIDEBAR_KEY, on);
 	}
 
 	setExpandDocuments(on: boolean) {
