@@ -142,7 +142,7 @@ function mediaMaxWidth(): number {
  * image would be a fixed box in the treemap, and fixed boxes are what stubs
  * had to be taken out of the treemap for.
  */
-export function mediaGeometry(aspect: number, pixels: number): PanelGeometry {
+export function mediaBox(aspect: number, pixels: number): { w: number; h: number } {
   // Width first, height from the proportion. Width, because that is what the
   // ceiling is expressed in and what makes a picture sit beside code as a
   // column rather than as a block.
@@ -157,7 +157,10 @@ export function mediaGeometry(aspect: number, pixels: number): PanelGeometry {
     Math.min(mediaMaxWidth(), fromHeight, wanted),
   );
   const lines = Math.max(MEDIA_MIN_LINES, innerW / a / metrics.lineHeight);
-  const innerH = lines * metrics.lineHeight;
+  return { w: innerW, h: lines * metrics.lineHeight };
+}
+
+export function mediaGeometry(innerW: number, innerH: number): PanelGeometry {
   return {
     cols: MIN_PANEL_COLS,
     numberCols: 0,

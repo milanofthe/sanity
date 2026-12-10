@@ -2,7 +2,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { computeLayout, mediaShape, pageGrid, type FileEntry, type Layout } from './tree.ts';
+import { computeLayout, mediaContent, mediaWant, pageGrid, pageSheet, type FileEntry, type Layout } from './tree.ts';
 import type { Rect } from './treemap.ts';
 
 const files = (n: number): FileEntry[] =>
@@ -76,14 +76,33 @@ test('the pages of a document are a grid near a screen, and never an empty row',
   }
 });
 
-test('expanding a document changes its shape and not its area', () => {
-  const doc = { kind: 'document' as const, w: 595, h: 842, pages: 16 };
-  const one = mediaShape(doc);
-  const all = mediaShape({ ...doc, expanded: true });
-  assert.equal(all.pixels, one.pixels);
-  assert.ok(all.aspect > one.aspect * 2, `${all.aspect} against ${one.aspect}`);
-  // A single page has nothing to expand into.
-  assert.deepEqual(mediaShape({ ...doc, pages: 1, expanded: true }), mediaShape({ ...doc, pages: 1 }));
+test('an expanded document gives every page the room its one page has collapsed', () => {
+  for (const [w, h, pages] of [[595, 842, 2], [595, 842, 16], [454, 255, 26], [612, 792, 400], [0, 0, 7]]) {
+    const doc = { kind: 'document' as const, w, h, pages };
+    const one = mediaContent(doc);
+    const all = mediaContent({ ...doc, expanded: true });
+    const sheet = pageSheet(pages, one.w, one.h);
+    const drawn = Math.min(all.w / sheet.w, all.h / sheet.h) * one.w;
+    assert.ok(Math.abs(drawn / one.w - 1) < 1e-9, `${pages} pages: a page ${drawn} wide against ${one.w}`);
+    assert.ok(all.w * all.h >= pages * one.w * one.h, `${pages} pages in ${all.w} by ${all.h}`);
+  }
+  const doc = { kind: 'document' as const, w: 595, h: 842, pages: 1 };
+  assert.deepEqual(mediaContent({ ...doc, expanded: true }), mediaContent(doc));
+});
+
+test('laid out among code, an expanded document takes the room of its pages', () => {
+  const doc = { kind: 'document' as const, w: 595, h: 842, pages: 12 };
+  const entries = (expanded: boolean): FileEntry[] => [
+    ...files(120),
+    { path: 'docs/report.pdf', lineCount: 0, maxCols: 0, media: { ...doc, expanded } },
+  ];
+  const panel = (l: Layout) => l.files.find((f) => f.path === 'docs/report.pdf')!;
+  const one = panel(computeLayout(entries(false), view));
+  const all = panel(computeLayout(entries(true), view));
+  const want = mediaWant({ ...doc, expanded: true });
+  const ratio = (all.w * all.h) / (one.w * one.h);
+  assert.ok(ratio > doc.pages * 0.8, `${ratio.toFixed(1)} times the collapsed panel for ${doc.pages} pages`);
+  assert.ok(all.w * all.h >= want.w * want.h * 0.95, `${all.w} by ${all.h} against ${want.w} by ${want.h}`);
 });
 
 test('a folder filling in follows its files from the layout of its estimates', () => {

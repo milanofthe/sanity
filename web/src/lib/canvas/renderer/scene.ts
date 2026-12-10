@@ -29,7 +29,7 @@ import {
   columnPitch, columnWidth, COLUMN_GUTTER, textIndent, textOriginX, textOriginY,
 } from '$lib/canvas/layout/panel';
 import { lineAtRow, visualRowsCached, wrapOffsets } from '$lib/canvas/layout/wrap';
-import { PAGE_GAP, pageGrid, type DirNode, type FileNode, type Layout, type MediaSize } from '$lib/canvas/layout/tree';
+import { pageSheet, showsAllPages, type DirNode, type FileNode, type Layout, type MediaSize } from '$lib/canvas/layout/tree';
 import { BASELINE_RATIO, GlyphAtlas, type AtlasLevel } from './glyphatlas';
 import { BASE_LEVEL, OverviewTextures, type Slot } from './codetex';
 import { MediaTextures } from './mediatex';
@@ -366,7 +366,7 @@ const MEDIA_MIN_PX = 4;
 /** The same for a document's page, which has no thumbnail: each one is
  *  rasterised to order, and at 4 pixels the overview of a project with one
  *  expanded slide deck asked for 94 of them. */
-const PAGE_MIN_PX = 24;
+export const PAGE_MIN_PX = 24;
 
 /**
  * How much of a line box a token bar is worth, as ink.
@@ -2224,7 +2224,7 @@ export class Scene {
     if (availW <= 0 || availH <= 0 || availH * zoom < 2) return;
     const mw = m.w > 0 ? m.w : 595;
     const mh = m.h > 0 ? m.h : 842;
-    if (m.kind === 'document' && m.expanded && m.pages > 1) {
+    if (showsAllPages(m)) {
       this.pushPages(n, m, zoom, left, top, availW, availH, mw, mh);
       return;
     }
@@ -2253,10 +2253,7 @@ export class Scene {
     n: FileNode, m: MediaSize, zoom: number,
     left: number, top: number, availW: number, availH: number, pw: number, ph: number,
   ): void {
-    const { cols, rows } = pageGrid(m.pages, pw / ph);
-    const gap = PAGE_GAP * pw;
-    const gridW = cols * pw + (cols - 1) * gap;
-    const gridH = rows * ph + (rows - 1) * gap;
+    const { cols, rows, gap, w: gridW, h: gridH } = pageSheet(m.pages, pw, ph);
     const s = Math.min(availW / gridW, availH / gridH);
     const x0 = left + (availW - gridW * s) / 2;
     const y0 = top + (availH - gridH * s) / 2;
@@ -2585,7 +2582,7 @@ export class Scene {
     if (m) {
       // An expanded document is many pictures, asked for page by page as
       // they come into view; the panel does not wait for all of them.
-      if (m.kind === 'document' && m.expanded && m.pages > 1) return false;
+      if (showsAllPages(m)) return false;
       // Nor for a picture too small to be fetched at all.
       if (n.w * zoom < (m.kind === 'image' ? MEDIA_MIN_PX : PAGE_MIN_PX)) return false;
       return this.media !== null && this.media.have(mediaKey(n.path, m.version)) === null;
