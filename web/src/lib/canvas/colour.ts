@@ -123,3 +123,33 @@ export function bandColour(panel: number, change: number, strength: number): num
   const step = Math.min(MAX_STEP * strength, Math.max(MIN_STEP * strength, natural));
   return atLuminance(mixed, lp + away * step);
 }
+
+const WASH_PER_DEPTH = 0.04;
+const WASH_DEPTH_CYCLE = 3;
+
+export interface DirPalette {
+  data: number[];
+  dirTint: number;
+  dirWash: number;
+  surface: { dirBg: number; borderStrong: number };
+}
+
+/**
+ * A directory's wash and frame colour.
+ *
+ * One of the theme's own hues, so a frame is a colour the scheme actually
+ * contains, and none for the trunk, which gets the border colour instead.
+ * Tint strength is a theme token: a monochrome palette sets it to zero and
+ * gets depth from the wash alone, which is what it wants.
+ */
+export function dirColours(
+  pal: DirPalette, hue: number, depth: number,
+): { tint: number; edge: number; coloured: boolean } {
+  const colour = hue >= 0 ? pal.data[hue] : pal.surface.borderStrong;
+  const wash = pal.dirWash + WASH_PER_DEPTH * (depth % WASH_DEPTH_CYCLE);
+  return {
+    tint: mixToward(pal.surface.dirBg, colour, wash),
+    edge: hue >= 0 ? mixToward(pal.surface.borderStrong, colour, pal.dirTint) : colour,
+    coloured: hue >= 0 && pal.dirTint > 0,
+  };
+}

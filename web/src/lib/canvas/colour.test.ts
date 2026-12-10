@@ -2,7 +2,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { atLuminance, bandColour, luminance, mixToward, pack, rgb } from './colour.ts';
+import { atLuminance, bandColour, dirColours, luminance, mixToward, pack, rgb } from './colour.ts';
 
 const CHARCOAL = 0x1e2124;
 const NEAR_WHITE = 0xf4f5f6;
@@ -122,4 +122,27 @@ test('a stronger band is further from the panel than a weaker one', () => {
   const standing = luminance(bandColour(CHARCOAL, RED, 0.12));
   const changing = luminance(bandColour(CHARCOAL, RED, 0.4));
   assert.ok(changing > standing + 0.01, `${changing} should be well above ${standing}`);
+});
+
+const DIR_PALETTE = {
+  data: [0x6699cc, 0xc594c5, 0x99c794, 0xf9ae58, 0x65737e, 0xec5f67],
+  dirTint: 0.55,
+  dirWash: 0.1,
+  surface: { dirBg: CHARCOAL, borderStrong: 0x4f5b66 },
+};
+
+test('a branch frame takes its hue where the theme colours frames', () => {
+  const c = dirColours(DIR_PALETTE, 0, 1);
+  assert.equal(c.coloured, true);
+  assert.notEqual(c.edge, DIR_PALETTE.surface.borderStrong);
+  assert.equal(c.edge, dirColours(DIR_PALETTE, 0, 4).edge);
+});
+
+test('the trunk, and every frame of a theme without frame tint, stay uncoloured', () => {
+  const trunk = dirColours(DIR_PALETTE, -1, 0);
+  assert.equal(trunk.coloured, false);
+  assert.equal(trunk.edge, DIR_PALETTE.surface.borderStrong);
+  const plain = dirColours({ ...DIR_PALETTE, dirTint: 0 }, 2, 1);
+  assert.equal(plain.coloured, false);
+  assert.equal(plain.edge, DIR_PALETTE.surface.borderStrong);
 });

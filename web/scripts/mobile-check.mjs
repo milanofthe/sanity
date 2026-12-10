@@ -11,7 +11,7 @@
 //   double tap    fits, as a double click does
 //   the chrome    one menu button instead of four, and nothing on the page,
 //                 the open menu included, wider than the screen
-import { base, camera, launch } from './browser.mjs';
+import { base, camera, canvasBox, launch } from './browser.mjs';
 import { devices } from 'playwright';
 
 const browser = await launch();
@@ -56,7 +56,8 @@ b = await camera(page);
 const ratio = b.zoom / a.zoom;
 expect(Math.abs(ratio - 5) < 0.25, `two fingers zoom by their spread (${ratio.toFixed(2)} times)`);
 // About their middle: the world point under it stays under it.
-const under = (c, sx) => c.x + (sx - 390 / 2) / c.zoom;
+const box = await canvasBox(page);
+const under = (c, sx) => c.x + (sx - box.x - box.w / 2) / c.zoom;
 expect(Math.abs((under(a, 200) - under(b, 200)) * b.zoom) < 2, 'and about their middle');
 
 // A double tap over the background fits the project.
@@ -72,7 +73,8 @@ const bg = await page.evaluate(() => {
   const { cam, layout } = window.__sanity.app;
   cam.x = layout.bounds[0] - cam.vw / cam.zoom / 4;
   window.__sanity.app.invalidate();
-  return [cam.vw / 8, cam.vh / 2];
+  const r = document.querySelector('canvas').getBoundingClientRect();
+  return [r.left + cam.vw / 8, r.top + cam.vh / 2];
 });
 await settle();
 for (let i = 0; i < 2; i++) {

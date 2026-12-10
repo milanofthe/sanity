@@ -103,7 +103,7 @@ const on = await shot();
 await page.evaluate(() => { window.__sanity.app.scene.labels = false; });
 const off = await shot();
 await page.evaluate(() => { window.__sanity.app.scene.labels = true; });
-const dpr = on.width / 1400;
+const dpr = on.width / (await canvasBox(page)).w;
 let weakest = 1;
 for (const l of whole.labels.filter((x) => x.alpha >= 1)) {
   const x = Math.ceil(l.plate.x * dpr);

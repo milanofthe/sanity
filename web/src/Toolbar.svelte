@@ -8,7 +8,6 @@
 	import MenuItem from '$lib/ui/MenuItem.svelte';
 	import MenuSection from '$lib/ui/MenuSection.svelte';
 	import SanityMark from '$lib/ui/SanityMark.svelte';
-	import IconButton from '$lib/ui/IconButton.svelte';
 	import ThemePreview from '$lib/ui/ThemePreview.svelte';
 	import Choice from '$lib/ui/Choice.svelte';
 	import Search from '$lib/ui/Search.svelte';
@@ -86,14 +85,6 @@
 </script>
 
 <header>
-	{#if !ui.narrow}
-		<IconButton
-			icon="sidebar"
-			label="File tree, Cmd or Ctrl and B"
-			pressed={ui.sidebar}
-			onclick={() => ui.setSidebar(!ui.sidebar)}
-		/>
-	{/if}
 	<div class="brand" title={project.root || 'no project open'}>
 		<SanityMark height={15} />
 	</div>

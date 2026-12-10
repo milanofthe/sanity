@@ -22,8 +22,10 @@
 	.icon-button {
 		display: inline-flex;
 		align-items: center;
-		height: 100%;
-		padding: 0 var(--sp-3);
+		justify-content: center;
+		flex: none;
+		width: var(--w-rail);
+		height: var(--h-row);
 		color: var(--text-dim);
 	}
 	.icon-button:hover,

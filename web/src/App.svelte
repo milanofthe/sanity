@@ -456,17 +456,18 @@
 	{busy}
 	onhistory={(i) => app && historyGo(app, i)}
 />
-<div class="body" class:with-tree={ui.sidebar && !ui.narrow}>
-	{#if ui.sidebar && !ui.narrow}
-		<FileTree
-			{tree}
-			root={project.viewRoot}
-			name={folderName(project.root) || 'project'}
-			onfly={(path, folder) => (folder ? app?.focusDir(path) : app?.focusFile(path))}
-			onroot={setRoot}
-			onfit={() => app?.fit()}
-		/>
-	{/if}
+<div class="body">
+	<FileTree
+		{tree}
+		root={project.viewRoot}
+		name={folderName(project.root) || 'project'}
+		expanded={ui.sidebar}
+		theme={ui.theme}
+		ontoggle={() => ui.setSidebar(!ui.sidebar)}
+		onfly={(path, folder) => (folder ? app?.focusDir(path) : app?.focusFile(path))}
+		onroot={setRoot}
+		onfit={() => app?.fit()}
+	/>
 	<Canvas
 		bind:app
 		onstats={(s) => (stats = s)}
@@ -574,10 +575,7 @@
 <style>
 	.body {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr);
-		min-height: 0;
-	}
-	.body.with-tree {
 		grid-template-columns: auto minmax(0, 1fr);
+		min-height: 0;
 	}
 </style>

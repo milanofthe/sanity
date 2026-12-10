@@ -36,12 +36,14 @@ const view = () => page.evaluate(() => {
 const landed = () => page.waitForFunction(() => !window.__sanity.app.cam.flying, null, { timeout: 10000 });
 
 await open('demo=pathsim');
+const shown = () => page.locator('.file-tree [role=tree]').count();
+const rail = await page.evaluate(() => document.querySelector('.file-tree').getBoundingClientRect().width);
 const full = await canvasWidth();
-report(await page.locator('.file-tree').count() === 0, 'the tree starts hidden, the canvas has the window');
-await page.locator('header button[aria-pressed]').click();
+report((await shown()) === 0 && rail > 0 && full === 1400 - rail, `the tree starts as a ${rail} px rail, the canvas has the rest, ${full} px`);
+await page.locator('.file-tree button[aria-pressed]').click();
 await settled(page);
 const narrowed = await canvasWidth();
-report(await page.locator('.file-tree').count() === 1 && narrowed < full, `the toolbar button shows it, the canvas ${full} to ${narrowed} px wide`);
+report((await shown()) === 1 && narrowed < full, `the rail's button unfolds it, the canvas ${full} to ${narrowed} px wide`);
 report(await whole(), 'the project fitted before stays fitted, all of it on screen');
 
 const top = await page.evaluate(() => {
@@ -57,7 +59,7 @@ report(first.length === top.rows, `the tree lists the ${top.rows} entries at the
 await page.mouse.click(900, 500);
 await page.keyboard.press('ControlOrMeta+b');
 await settled(page);
-report(await page.locator('.file-tree').count() === 0 && (await canvasWidth()) === full, 'Cmd or Ctrl and B hides it and gives the canvas the window back');
+report((await shown()) === 0 && (await canvasWidth()) === full, 'Cmd or Ctrl and B folds it back to the rail and the canvas widens again');
 report(await whole(), 'and the project is still fitted');
 await page.evaluate(() => {
   const app = window.__sanity.app;
@@ -69,7 +71,7 @@ const zoomed = await view();
 await page.keyboard.press('ControlOrMeta+b');
 await settled(page);
 const toggled = await view();
-report(await page.locator('.file-tree').count() === 1, 'and brings it back');
+report((await shown()) === 1, 'and unfolds it again');
 report(
   Math.abs(toggled.x - zoomed.x) < 1e-6 && Math.abs(toggled.y - zoomed.y) < 1e-6 && Math.abs(toggled.width / zoomed.width - 1) < 1e-6,
   `zoomed in, the view keeps its centre and the ${zoomed.width.toFixed(0)} world units it shows across (${toggled.width.toFixed(0)})`,
@@ -80,6 +82,49 @@ const unfolded = await rowPaths();
 report(unfolded.length === top.rows + top.own, `unfolding ${top.dir} adds its ${top.own} rows (${unfolded.length - top.rows})`);
 await row(top.name).locator('.fold').click();
 report((await rowPaths()).length === top.rows, 'folding it takes them away again');
+
+const inks = await page.evaluate(async (path) => {
+  const url = (part) => performance.getEntriesByType('resource').map((e) => e.name).find((n) => n.includes(part));
+  const { dirColours } = await import(url('canvas/colour'));
+  const { css, readPalette } = await import(url('lib/theme'));
+  const { ui } = await import(url('state/ui.svelte'));
+  const app = window.__sanity.app;
+  const dir = app.layout.dirs.find((d) => d.path === path);
+  const row = [...document.querySelectorAll('.file-tree .tree-row')].find((r) => r.querySelector('.name').title === dir.name);
+  const file = [...document.querySelectorAll('.file-tree .tree-row')].find((r) => !r.hasAttribute('aria-expanded'));
+  const toRgb = (hex) => {
+    const probe = document.createElement('i');
+    probe.style.color = hex;
+    document.body.append(probe);
+    const c = getComputedStyle(probe).color;
+    probe.remove();
+    return c;
+  };
+  const read = async (theme) => {
+    ui.setTheme(theme);
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const c = dirColours(readPalette(), app.scene.branch.get(path), dir.depth);
+    return {
+      coloured: c.coloured,
+      want: c.coloured ? toRgb(css(c.edge)) : getComputedStyle(row).color,
+      got: getComputedStyle(row.querySelector('.name')).color,
+      file: getComputedStyle(file.querySelector('.name')).color,
+      text: getComputedStyle(file).color,
+    };
+  };
+  const tinted = await read('mariana');
+  const plain = await read('sanity');
+  ui.setTheme('mariana');
+  return { tinted, plain };
+}, top.dir);
+report(
+  inks.tinted.coloured && inks.tinted.got === inks.tinted.want && inks.tinted.file === inks.tinted.text,
+  `in mariana ${top.dir} is written in its frame colour, ${inks.tinted.got}, a file in the text colour`,
+);
+report(
+  !inks.plain.coloured && inks.plain.got === inks.plain.want,
+  `in sanity, which colours no frames, it is written in the text colour, ${inks.plain.got}`,
+);
 
 const aria = await page.evaluate(() => {
   const items = [...document.querySelectorAll('[role=tree] [role=treeitem]')];
@@ -137,7 +182,6 @@ const before = await page.evaluate((path) => {
   };
 }, top.dir);
 const hues = () => page.evaluate(() => Object.fromEntries(window.__sanity.app.scene.branch));
-const swatch = await row(top.name).locator('.swatch').evaluate((e) => getComputedStyle(e).backgroundColor);
 const huesBefore = await hues();
 await row(top.name).hover();
 await row(top.name).locator('.action').click();
@@ -152,8 +196,8 @@ report(crumbs.at(-1) === top.dir.split('/').at(-1) && crumbs.length === top.dir.
 const huesAfter = await hues();
 const kept = Object.entries(huesAfter).filter(([path, hue]) => huesBefore[path] === hue).length;
 report(
-  kept === Object.keys(huesAfter).length && huesAfter[top.dir] >= 0 && swatch !== 'rgba(0, 0, 0, 0)',
-  `its ${kept} directories keep the hues they had in the whole project, ${top.dir} drawn in ${swatch}`,
+  kept === Object.keys(huesAfter).length && huesAfter[top.dir] >= 0,
+  `its ${kept} directories keep the hues they had in the whole project, ${top.dir} hue ${huesAfter[top.dir]}`,
 );
 
 const found = await page.evaluate((path) => {
@@ -170,7 +214,7 @@ const back = await page.evaluate(() => window.__sanity.app.layout.files.length);
 report(back === top.whole, `the first crumb goes back to the whole project, ${back} of ${top.whole} files`);
 
 await open(LARGE);
-report(await page.locator('.file-tree').count() === 1, 'the tree is still shown after a reload');
+report((await shown()) === 1, 'the tree is still unfolded after a reload');
 const large = await page.evaluate(async () => {
   const app = window.__sanity.app;
   const flush = async () => {

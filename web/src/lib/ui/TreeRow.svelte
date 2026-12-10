@@ -5,7 +5,7 @@
 		label,
 		depth,
 		open = null,
-		swatch = null,
+		ink = null,
 		faint = false,
 		action,
 		onclick,
@@ -15,7 +15,7 @@
 		label: string;
 		depth: number;
 		open?: boolean | null;
-		swatch?: string | null;
+		ink?: string | null;
 		faint?: boolean;
 		action?: { icon: IconName; label: string };
 		onclick?: () => void;
@@ -52,9 +52,8 @@
 		<button class="fold" tabindex="-1" aria-label={open ? 'Fold' : 'Unfold'} onclick={() => ontoggle?.()}>
 			<Icon name={open ? 'chevron-down' : 'chevron-right'} size={12} />
 		</button>
-		<span class="swatch" style:--swatch={swatch}></span>
 	{/if}
-	<button class="name" class:faint title={label} onclick={() => onclick?.()}>{label}</button>
+	<button class="name" class:faint style:--ink={ink} title={label} onclick={() => onclick?.()}>{label}</button>
 	{#if action}
 		<button class="action" aria-label={action.label} title={action.label} onclick={() => onaction?.()}>
 			<Icon name={action.icon} size={12} />
@@ -68,13 +67,21 @@
 		align-items: center;
 		gap: var(--sp-1);
 		height: var(--h-row);
-		padding: 0 var(--sp-2) 0 calc(var(--sp-1) + var(--depth) * var(--sp-3));
+		padding: 0 var(--sp-2) 0 calc(var(--sp-1) + var(--depth) * var(--tree-indent));
+		background-image: repeating-linear-gradient(
+			to right,
+			var(--tree-guide) 0 var(--sep-w),
+			transparent var(--sep-w) var(--tree-indent)
+		);
+		background-size: calc(var(--depth) * var(--tree-indent)) 100%;
+		background-position: calc(var(--sp-1) + var(--h-mark) / 2) 0;
+		background-repeat: no-repeat;
 		color: var(--text-dim);
 		font-family: var(--font-mono);
 		font-size: var(--fs-xs);
 	}
 	.tree-row:hover {
-		background: var(--bg-hover);
+		background-color: var(--bg-hover);
 		color: var(--text);
 	}
 	.fold {
@@ -85,12 +92,6 @@
 		flex: none;
 		color: var(--text-faint);
 	}
-	.swatch {
-		width: var(--sp-2);
-		height: var(--sp-2);
-		flex: none;
-		background: var(--swatch, var(--border-strong));
-	}
 	.name {
 		flex: 1;
 		min-width: 0;
@@ -99,6 +100,7 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+		color: var(--ink, inherit);
 	}
 	.name.faint {
 		color: var(--text-faint);
