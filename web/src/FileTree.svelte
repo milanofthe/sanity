@@ -48,7 +48,7 @@
 			{/if}
 		{/each}
 	</nav>
-	<div class="rows">
+	<div class="rows" role="tree" aria-label="Files">
 		{#each rows as r (r.path)}
 			<TreeRow
 				label={r.name}

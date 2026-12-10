@@ -21,6 +21,18 @@ const open = async (query) => {
 const rowPaths = () => page.$$eval('.file-tree .tree-row .name', (els) => els.map((e) => e.textContent));
 const row = (name) => page.locator('.file-tree .tree-row').filter({ has: page.getByRole('button', { name, exact: true }) }).first();
 const canvasWidth = () => page.evaluate(() => document.querySelector('canvas').getBoundingClientRect().width);
+const whole = () => page.evaluate(() => {
+  const app = window.__sanity.app;
+  const [x0, y0, x1, y1] = app.layout.bounds;
+  const [sx0, sy0] = app.cam.worldToScreen(x0, y0);
+  const [sx1, sy1] = app.cam.worldToScreen(x1, y1);
+  return app.cam.shows(app.layout.bounds) && sx0 >= 0 && sy0 >= 0 && sx1 <= app.cam.vw && sy1 <= app.cam.vh;
+});
+const view = () => page.evaluate(() => {
+  const cam = window.__sanity.app.cam;
+  const [x0, , x1] = cam.visibleRect();
+  return { x: cam.x, y: cam.y, width: x1 - x0 };
+});
 const landed = () => page.waitForFunction(() => !window.__sanity.app.cam.flying, null, { timeout: 10000 });
 
 await open('demo=pathsim');
@@ -30,13 +42,14 @@ await page.locator('header button[aria-pressed]').click();
 await settled(page);
 const narrowed = await canvasWidth();
 report(await page.locator('.file-tree').count() === 1 && narrowed < full, `the toolbar button shows it, the canvas ${full} to ${narrowed} px wide`);
+report(await whole(), 'the project fitted before stays fitted, all of it on screen');
 
 const top = await page.evaluate(() => {
   const root = window.__sanity.app.layout.root;
   const dirs = root.children.filter((c) => c.kind === 'dir');
   const biggest = dirs.sort((a, b) => b.children.length - a.children.length)[0];
   const own = biggest.children.flatMap((c) => (c.kind === 'stubs' ? c.children : [c])).length;
-  return { whole: window.__sanity.app.layout.files.length, rows: root.children.flatMap((c) => (c.kind === 'stubs' ? c.children : [c])).length, dir: biggest.path, name: biggest.name, own };
+  return { dirs: dirs.length, whole: window.__sanity.app.layout.files.length, rows: root.children.flatMap((c) => (c.kind === 'stubs' ? c.children : [c])).length, dir: biggest.path, name: biggest.name, own };
 });
 const first = await rowPaths();
 report(first.length === top.rows, `the tree lists the ${top.rows} entries at the top of the project (${first.length})`);
@@ -45,15 +58,53 @@ await page.mouse.click(900, 500);
 await page.keyboard.press('ControlOrMeta+b');
 await settled(page);
 report(await page.locator('.file-tree').count() === 0 && (await canvasWidth()) === full, 'Cmd or Ctrl and B hides it and gives the canvas the window back');
-await page.keyboard.press('ControlOrMeta+b');
-report(await page.locator('.file-tree').count() === 1, 'and brings it back');
+report(await whole(), 'and the project is still fitted');
+await page.evaluate(() => {
+  const app = window.__sanity.app;
+  app.cam.zoom *= 3;
+  app.invalidate();
+});
 await settled(page);
+const zoomed = await view();
+await page.keyboard.press('ControlOrMeta+b');
+await settled(page);
+const toggled = await view();
+report(await page.locator('.file-tree').count() === 1, 'and brings it back');
+report(
+  Math.abs(toggled.x - zoomed.x) < 1e-6 && Math.abs(toggled.y - zoomed.y) < 1e-6 && Math.abs(toggled.width / zoomed.width - 1) < 1e-6,
+  `zoomed in, the view keeps its centre and the ${zoomed.width.toFixed(0)} world units it shows across (${toggled.width.toFixed(0)})`,
+);
 
 await row(top.name).locator('.fold').click();
 const unfolded = await rowPaths();
 report(unfolded.length === top.rows + top.own, `unfolding ${top.dir} adds its ${top.own} rows (${unfolded.length - top.rows})`);
 await row(top.name).locator('.fold').click();
 report((await rowPaths()).length === top.rows, 'folding it takes them away again');
+
+const aria = await page.evaluate(() => {
+  const items = [...document.querySelectorAll('[role=tree] [role=treeitem]')];
+  return {
+    items: items.length,
+    top: items.every((i) => i.getAttribute('aria-level') === '1'),
+    dirs: items.filter((i) => i.getAttribute('aria-expanded') === 'false').length,
+  };
+});
+report(
+  aria.items === top.rows && aria.top && aria.dirs === top.dirs,
+  `a tree of ${aria.items} items at level 1, the ${aria.dirs} directories folded`,
+);
+await row(top.name).locator('.name').focus();
+await page.keyboard.press('ArrowRight');
+const opened = (await rowPaths()).length;
+const expanded = await row(top.name).getAttribute('aria-expanded');
+await page.keyboard.press('ArrowDown');
+const below = await page.evaluate(() => document.activeElement.closest('[role=treeitem]').getAttribute('aria-level'));
+await page.keyboard.press('ArrowUp');
+await page.keyboard.press('ArrowLeft');
+report(
+  opened === top.rows + top.own && expanded === 'true' && below === '2' && (await rowPaths()).length === top.rows,
+  'the right arrow unfolds, the down arrow moves into it, the left arrow folds it again',
+);
 
 await row(top.name).locator('.name').click();
 await landed();

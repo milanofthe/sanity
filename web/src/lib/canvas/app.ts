@@ -324,8 +324,7 @@ export class CanvasApp {
     if (w === 0 || h === 0) return;
     this.canvas.width = Math.round(w * dpr);
     this.canvas.height = Math.round(h * dpr);
-    this.cam.vw = w;
-    this.cam.vh = h;
+    this.cam.resize(w, h, this.layout?.bounds ?? null);
     this.cam.dpr = dpr;
   }
 

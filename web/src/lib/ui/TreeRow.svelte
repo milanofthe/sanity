@@ -22,13 +22,34 @@
 		ontoggle?: () => void;
 		onaction?: () => void;
 	} = $props();
+
+	function onkeydown(e: KeyboardEvent) {
+		const row = e.currentTarget as HTMLElement;
+		if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+			const next = e.key === 'ArrowUp' ? row.previousElementSibling : row.nextElementSibling;
+			next?.querySelector<HTMLElement>('.name')?.focus();
+		} else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+			if (open === (e.key === 'ArrowLeft')) ontoggle?.();
+		} else return;
+		e.preventDefault();
+		e.stopPropagation();
+	}
 </script>
 
-<div class="tree-row" style:--depth={depth}>
+<div
+	class="tree-row"
+	role="treeitem"
+	tabindex="-1"
+	aria-level={depth + 1}
+	aria-expanded={open ?? undefined}
+	aria-selected="false"
+	style:--depth={depth}
+	{onkeydown}
+>
 	{#if open === null}
 		<span class="fold"></span>
 	{:else}
-		<button class="fold" aria-label={open ? 'Fold' : 'Unfold'} aria-expanded={open} onclick={() => ontoggle?.()}>
+		<button class="fold" tabindex="-1" aria-label={open ? 'Fold' : 'Unfold'} onclick={() => ontoggle?.()}>
 			<Icon name={open ? 'chevron-down' : 'chevron-right'} size={12} />
 		</button>
 		<span class="swatch" style:--swatch={swatch}></span>

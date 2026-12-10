@@ -25,6 +25,11 @@ interface Flight {
  *  ends share moves off towards infinity as the ratio approaches one. */
 const PAN_ONLY = 1e-3;
 
+const FITTED_ZOOM_RATIO = 1e-3;
+const FITTED_OFFSET_PX = 1;
+
+type Rect = [number, number, number, number];
+
 export class Camera {
   x = 0;
   y = 0;
@@ -129,6 +134,23 @@ export class Camera {
       y: (y0 + y1) / 2,
       zoom: Math.min(this.maxZoom, Math.max(this.minZoom, z)),
     };
+  }
+
+  shows(whole: Rect): boolean {
+    const t = this.fitFor(...whole);
+    return Math.abs(this.zoom / t.zoom - 1) < FITTED_ZOOM_RATIO
+      && Math.abs(this.x - t.x) * this.zoom < FITTED_OFFSET_PX
+      && Math.abs(this.y - t.y) * this.zoom < FITTED_OFFSET_PX;
+  }
+
+  resize(vw: number, vh: number, whole: Rect | null): void {
+    const fitted = whole !== null && !this.flying && this.shows(whole);
+    const widthRatio = vw / this.vw;
+    this.vw = vw;
+    this.vh = vh;
+    if (whole === null || this.flying) return;
+    if (fitted) this.fit(...whole);
+    else this.zoom = Math.min(this.maxZoom, Math.max(this.minZoom, this.zoom * widthRatio));
   }
 
   fit(x0: number, y0: number, x1: number, y1: number, padFrac = 0.04): void {
