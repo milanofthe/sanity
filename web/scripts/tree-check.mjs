@@ -287,7 +287,7 @@ await row(top.name).locator('.fold').click();
 await rowsBecome(top.rows);
 report(
   inks.tinted.coloured && inks.tinted.got === inks.tinted.want && inks.tinted.file === inks.tinted.text,
-  `in mariana ${top.dir} is written in its frame hue at the text's luminance, ${inks.tinted.got}, a file in the text colour`,
+  `in mariana ${top.dir} is written in its branch hue at readable contrast, ${inks.tinted.got}, a file in the text colour`,
 );
 report(
   inks.tinted.line === inks.tinted.frame && inks.tinted.line !== inks.tinted.got,

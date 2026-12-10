@@ -113,6 +113,7 @@ const SURFACE_VARS = {
   border: '--border',
   borderStrong: '--border-strong',
   ink: '--text',
+  chrome: '--bg-panel',
   inkDim: '--text-dim',
   added: '--added',
   modified: '--modified',
