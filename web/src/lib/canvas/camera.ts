@@ -144,6 +144,7 @@ export class Camera {
   }
 
   resize(vw: number, vh: number, whole: Rect | null): void {
+    if (vw === this.vw && vh === this.vh) return;
     const fitted = whole !== null && !this.flying && this.shows(whole);
     const widthRatio = vw / this.vw;
     this.vw = vw;
