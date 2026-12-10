@@ -18,7 +18,7 @@
 //
 // Not a pass/fail check: it prints numbers to compare a change against.
 
-import { base, launch, settled } from './browser.mjs';
+import { launch, openDemo, settled } from './browser.mjs';
 
 const repo = process.env.SANITY_DEMO ?? 'pathsim';
 const browser = await launch();
@@ -35,23 +35,7 @@ await page.addInitScript(() => {
 });
 
 const t0 = Date.now();
-await page.goto(`${base}/?demo=${repo}`, { waitUntil: 'load' });
-const ok = await page
-  .waitForFunction(
-    () => {
-      const t = document.querySelector('footer')?.textContent ?? '';
-      return t.length > 0 && t.includes('files') && !t.includes('indexing');
-    },
-    null,
-    { timeout: 60000 },
-  )
-  .then(() => true)
-  .catch(() => false);
-if (!ok) {
-  console.log('no demo in this build, run `npm run demo` first: skipped');
-  await browser.close();
-  process.exit(0);
-}
+await openDemo(page, repo);
 const ready = Date.now() - t0;
 await settled(page);
 // The pictures keep arriving after the layout is up, and that is the part

@@ -74,6 +74,30 @@ function reference(src, dw, dh, paper) {
 
 const browser = await launch();
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: 1 });
+await page.addInitScript(() => {
+  window.__showPicture = async (f, frac) => {
+    const app = window.__sanity.app;
+    app.cam.zoom = (app.cam.vw * frac) / f.w;
+    app.cam.x = f.x + f.w / 2;
+    app.cam.y = f.y + f.h / 2;
+    app.invalidate();
+    // Until the exact version has been made and has faded in all the way.
+    // A fixed wait was not enough in WebKit, which took 620 ms to make it,
+    // and a screenshot mid-fade measures the level it is fading from. The
+    // one from the zoom before is exact too, for the size it was.
+    const mine = () => app.scene.imageDraws.find(
+      (d) => d.x >= f.x - 1 && d.x < f.x + f.w && d.y >= f.y - 1 && d.y < f.y + f.h,
+    );
+    for (let t = 0; t < 100; t++) {
+      app.invalidate();
+      await new Promise((q) => requestAnimationFrame(() => requestAnimationFrame(q)));
+      const d = mine();
+      if (d && (d.exact ?? true) && (d.mix ?? 1) >= 1 && !app.scene.media.fading?.()) break;
+      await new Promise((q) => setTimeout(q, 50));
+    }
+    return mine();
+  };
+});
 await page.goto(`${base}/?demo=pathsim`, { waitUntil: 'load' });
 await page.waitForFunction(() => (document.querySelector('footer')?.textContent ?? '').includes('files'), null, { timeout: 60000 });
 await settled(page);
@@ -85,24 +109,7 @@ for (const frac of [0.5, 0.25]) {
       const app = window.__sanity.app;
       const f = app.layout.files.find((x) => x.path.endsWith(`/${name}`));
       if (!f) return null;
-      app.cam.zoom = (app.cam.vw * frac) / f.w;
-      app.cam.x = f.x + f.w / 2;
-      app.cam.y = f.y + f.h / 2;
-      app.invalidate();
-      // Until the exact version has been made and has faded in all the way.
-      // A fixed wait was not enough in WebKit, which took 620 ms to make it,
-      // and a screenshot mid-fade measures the level it is fading from.
-      const mine = () => app.scene.imageDraws.find(
-        (d) => d.x >= f.x - 1 && d.x < f.x + f.w && d.y >= f.y - 1 && d.y < f.y + f.h,
-      );
-      for (let t = 0; t < 100; t++) {
-        app.invalidate();
-        await new Promise((q) => requestAnimationFrame(() => requestAnimationFrame(q)));
-        const d = mine();
-        if (d && (d.exact ?? true) && (d.mix ?? 1) >= 1 && !app.scene.media.fading?.()) break;
-        await new Promise((q) => setTimeout(q, 50));
-      }
-      const d = mine();
+      const d = await window.__showPicture(f, frac);
       if (!d) return null;
       const cam = app.cam;
       const s = cam.zoom * cam.dpr;
@@ -168,23 +175,7 @@ for (const frac of [0.05, 0.3]) {
     const m = app.scene.media;
     const f = app.layout.files.find((x) => x.path.endsWith('.svg'));
     if (!f) return null;
-    app.cam.zoom = (app.cam.vw * frac) / f.w;
-    app.cam.x = f.x + f.w / 2;
-    app.cam.y = f.y + f.h / 2;
-    app.invalidate();
-    // Until what is drawn is made for this size and has faded in: the one
-    // from the zoom before is exact too, for the size it was.
-    const mine = () => app.scene.imageDraws.find(
-      (d) => d.x >= f.x - 1 && d.x < f.x + f.w && d.y >= f.y - 1 && d.y < f.y + f.h,
-    );
-    for (let t = 0; t < 100; t++) {
-      app.invalidate();
-      await new Promise((q) => requestAnimationFrame(() => requestAnimationFrame(q)));
-      const d = mine();
-      if (d?.exact && d.mix >= 1 && !m.fading()) break;
-      await new Promise((q) => setTimeout(q, 50));
-    }
-    const d = mine();
+    const d = await window.__showPicture(f, frac);
     return {
       path: f.path, held: d ? `${d.tw}x${d.th}` : null, exact: d?.exact ?? false,
       failed: m.failed.has(f.path),

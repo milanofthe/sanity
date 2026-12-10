@@ -77,7 +77,7 @@ await frameOnScreen(page);
 const a = await page.screenshot({ type: 'png' });
 await page.waitForTimeout(700);
 const b = await page.screenshot({ type: 'png' });
-const drift = pixelDiff(decodePng, a, b);
+const drift = pixelDiff(decodePng(a), decodePng(b));
 if (drift > 540) fail(`a skipped canvas lost its picture (${drift} pixels)`);
 else console.log(`ok    it keeps its picture while skipping (${drift} pixels differ)`);
 

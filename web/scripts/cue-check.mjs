@@ -9,7 +9,7 @@
 //   flight       flying to a file moves it across the screen in a straight
 //                line, not in a swing out and back.
 import { decodePng } from './png.mjs';
-import { base, canvasBox, frameOnScreen, launch, settled } from './browser.mjs';
+import { canvasBox, launch, openDemo, settled, withPageHelpers } from './browser.mjs';
 
 let failures = 0;
 const report = (ok, text) => {
@@ -19,8 +19,8 @@ const report = (ok, text) => {
 
 const browser = await launch();
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: 2 });
-await page.goto(`${base}/?demo=pathsim`, { waitUntil: 'load' });
-await page.waitForFunction(() => (document.querySelector('footer')?.textContent ?? '').includes('files'), null, { timeout: 60000 });
+await withPageHelpers(page);
+await openDemo(page, 'pathsim');
 await settled(page);
 const box = await canvasBox(page);
 const shot = async () =>
@@ -46,20 +46,7 @@ const near = (img, r, hex, tol = 40) => {
 // taken "right after" a change caught whatever phase it happened to land in.
 // The canvas keeps its drawing buffer, so what a stepped frame drew is what
 // the screenshot sees.
-await page.evaluate(() => {
-  const app = window.__sanity.app;
-  cancelAnimationFrame(app.raf);
-  app.running = true;
-  window.__step = (seconds) => {
-    // Every step drawn: a panel's animation advances as it is drawn.
-    const dt = 1 / 60;
-    for (let t = 0; t < seconds - 1e-9; t += dt) {
-      app.scene.advance(dt);
-      app.scene.render(app.cam, dt);
-    }
-    app.scene.render(app.cam, 0);
-  };
-});
+await page.evaluate(() => window.__check.takeOver());
 
 const colours = await page.evaluate(() => {
   const s = window.__sanity.app.scene.pal.surface;
@@ -70,7 +57,7 @@ const colours = await page.evaluate(() => {
 const target = await page.evaluate(async () => {
   const app = window.__sanity.app;
   app.fit(0);
-  window.__step(0);
+  window.__check.step(0);
   const f = [...app.scene.files.values()].filter((x) => !x.node.stub && !x.node.media)
     .sort((a, b) => b.node.w * b.node.h - a.node.w * a.node.h)[0];
   const [x0, y0] = app.cam.worldToScreen(f.node.x, f.node.y);
@@ -86,26 +73,13 @@ await page.evaluate((path) => {
   const d = app.scene.files.get(path).data;
   const mid = Math.floor(d.lineCount / 2);
   const order = [...Array(d.lineCount).keys()].map((i) => (i >= mid && i < mid + 40 ? i - mid : i));
-  const spanStart = new Uint32Array(order.length + 1);
-  const spans = [];
-  order.forEach((i, k) => {
-    spanStart[k] = spans.length;
-    for (let s = d.spanStart[i]; s < d.spanStart[i + 1]; s++) spans.push(d.spans[s]);
-  });
-  spanStart[order.length] = spans.length;
-  app.touch(path, {
-    lineCount: order.length, langId: d.langId, flags: d.flags, spanStart,
-    lineCols: Uint16Array.from(order.map((i) => d.lineCols[i])),
-    lineIndent: Uint8Array.from(order.map((i) => d.lineIndent[i])),
-    lineState: new Uint8Array(order.length),
-    spans: Uint32Array.from(spans),
-  });
-  window.__step(0.05);
+  app.touch(path, window.__check.payload(d, order));
+  window.__check.step(0.05);
 }, target.path);
 const removing = await shot();
-await page.evaluate(() => window.__step(0.3));
+await page.evaluate(() => window.__check.step(0.3));
 const adding = await shot();
-await page.evaluate(() => window.__step(2));
+await page.evaluate(() => window.__check.step(2));
 const over = await shot();
 
 const red = near(removing, target.rect, colours.deleted) - near(before, target.rect, colours.deleted);
@@ -121,24 +95,8 @@ const wave = await page.evaluate(async () => {
   const files = [...app.scene.files.values()].filter((f) => !f.node.stub && !f.node.media && f.data.lineCount > 20);
   // Three far apart, so their order across the canvas is clear.
   const pick = [files[0], files[Math.floor(files.length / 2)], files[files.length - 1]];
-  const edit = (f) => {
-    const d = f.data;
-    const order = [...Array(d.lineCount).keys()].map((i) => (i < 5 ? i + 10 : i));
-    const spanStart = new Uint32Array(order.length + 1);
-    const spans = [];
-    order.forEach((i, k) => {
-      spanStart[k] = spans.length;
-      for (let s = d.spanStart[i]; s < d.spanStart[i + 1]; s++) spans.push(d.spans[s]);
-    });
-    spanStart[order.length] = spans.length;
-    return {
-      lineCount: order.length, langId: d.langId, flags: d.flags, spanStart,
-      lineCols: Uint16Array.from(order.map((i) => d.lineCols[i])),
-      lineIndent: Uint8Array.from(order.map((i) => d.lineIndent[i])),
-      lineState: new Uint8Array(order.length),
-      spans: Uint32Array.from(spans),
-    };
-  };
+  const edit = (f) =>
+    window.__check.payload(f.data, [...Array(f.data.lineCount).keys()].map((i) => (i < 5 ? i + 10 : i)));
   await app.applyBatch(pick.map((f) => [f.node.path, edit(f)]), [], async () => {}, true);
   return pick.map((f) => ({ path: f.node.path, since: f.since, pos: f.node.x + f.node.w / 2 + f.node.y + f.node.h / 2 }))
     .sort((a, b) => a.pos - b.pos);
@@ -148,7 +106,7 @@ report(
   waits[0] === 0 && waits[1] > 0 && waits[2] > waits[1] && waits[2] <= 0.25 + 1e-9,
   `a batch of three starts as a wave across the canvas: ${waits.map((w) => w.toFixed(3)).join(', ')} s`,
 );
-await page.evaluate(() => window.__step(2));
+await page.evaluate(() => window.__check.step(2));
 
 // A file deleted.
 const del = await page.evaluate(async (path) => {
@@ -158,15 +116,15 @@ const del = await page.evaluate(async (path) => {
   app.relayout({ ...src, entries: src.entries.filter((e) => e.path !== path) });
   // The rest of the panels arriving from the reopen, as the loop would.
   while (app.pending.length > 0) app.uploadBudget();
-  window.__step(0.02);
+  window.__check.step(0.02);
   return { layers, leaving: app.scene.leaving.size };
 }, target.path);
 const fading = await shot();
 const redWash = near(fading, target.rect, colours.deleted, 90) - near(before, target.rect, colours.deleted, 90);
 const gone = await page.evaluate(() => {
   const app = window.__sanity.app;
-  window.__step(1);
-  window.__step(0);
+  window.__check.step(1);
+  window.__check.step(0);
   return { leaving: app.scene.leaving.size, layers: app.scene.textures.stats().layers };
 });
 const after = await shot();
@@ -179,6 +137,7 @@ report(gone.layers < del.layers, `its texture is let go: ${del.layers} layers, t
 // A flight to a small file far from the centre of the view, with the loop
 // given back.
 const flight = await page.evaluate(async () => {
+  const { strayFromLine } = await import('/src/lib/canvas/camera.ts');
   const app = window.__sanity.app;
   app.running = false;
   app.invalidate();
@@ -194,12 +153,7 @@ const flight = await page.evaluate(async () => {
     path.push(app.cam.worldToScreen(cx, cy));
   }
   const [a, b] = [path[0], path[path.length - 1]];
-  let worst = 0;
-  for (const p of path) {
-    const cross = (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
-    worst = Math.max(worst, Math.abs(cross) / Math.max(1e-9, Math.hypot(b[0] - a[0], b[1] - a[1])));
-  }
-  return { frames: path.length, worst, travel: Math.hypot(b[0] - a[0], b[1] - a[1]) };
+  return { frames: path.length, worst: strayFromLine(path), travel: Math.hypot(b[0] - a[0], b[1] - a[1]) };
 });
 report(flight.worst < 1, `flying to a file, it strays ${flight.worst.toFixed(2)} px from a straight line over ${flight.travel.toFixed(0)} px (${flight.frames} frames)`);
 

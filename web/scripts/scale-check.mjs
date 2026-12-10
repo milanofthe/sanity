@@ -23,8 +23,6 @@ let failures = 0;
 
 for (const n of SIZES) {
   const page = await browser.newPage({ viewport: { width: 1600, height: 1000 }, deviceScaleFactor: 2 });
-  let stat = null;
-  page.on('console', (m) => { if (m.text().startsWith('layout:')) stat = m.text(); });
   await page.goto(`${base}/?files=${n}&lines=100`, { waitUntil: 'load' });
   await page.waitForFunction(() => Boolean(window.__sanity?.app?.layout), null, { timeout: 600000 });
   await settled(page, 600000);
@@ -81,7 +79,7 @@ for (const n of SIZES) {
     const k = Math.sqrt(Math.min(1, 1000 / app.layout.files.length));
     const some = await at(fit / k, root.w / 2, root.h / 2);
     const all = await at(fit, root.w / 2, root.h / 2);
-    return { empty, one, some, all, tex: app.scene.textures.stats().bytes };
+    return { empty, one, some, all, tex: app.scene.textures.stats().bytes, layoutMs: app.layoutRun.ms };
   });
 
   const f = (x) =>
@@ -89,7 +87,7 @@ for (const n of SIZES) {
     ` to ${(x.detail / 1e6).toFixed(0)} MB of detail for ${x.detailed})`;
   console.log(
     `${String(n).padStart(7)} files  empty ${r.empty.ms.toFixed(2)} ms · one panel ${f(r.one)} · some ${f(r.some)} · all ${f(r.all)}` +
-      ` · overview texture ${(r.tex / 1e6).toFixed(0)} MB allocated · layout ${stat?.match(/(\d+) ms$/)?.[1] ?? '?'} ms`,
+      ` · overview texture ${(r.tex / 1e6).toFixed(0)} MB allocated · layout ${r.layoutMs.toFixed(0)} ms`,
   );
   if (r.empty.ms > EMPTY_MS) {
     console.log(`FAIL  ${n} files: ${r.empty.ms.toFixed(2)} ms a frame with nothing in view, over ${EMPTY_MS}`);

@@ -17,14 +17,9 @@
 //   cancel      nothing kept, and the canvas back all the same
 //   codecs      H.264 found by trying, and VP9, the fallback where there is
 //               no H.264 encoder, writing a video as well
-import { base, launch, settled } from './browser.mjs';
+import { openApp } from './browser.mjs';
 
-const browser = await launch();
-const page = await browser.newPage({ viewport: { width: 1000, height: 700 } });
-page.on('pageerror', (e) => console.log(`[error] ${e.message}`));
-await page.goto(`${base}/?demo=pathsim`, { waitUntil: 'load' });
-await page.waitForFunction(() => (document.querySelector('footer')?.textContent ?? '').includes('files'), null, { timeout: 60000 });
-await settled(page);
+const { browser, page } = await openApp({ width: 1000, height: 700, source: 'demo=pathsim' });
 
 let failed = false;
 const expect = (ok, msg) => {

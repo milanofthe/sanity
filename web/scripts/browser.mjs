@@ -7,6 +7,7 @@
 
 import { chromium, webkit } from 'playwright';
 import { existsSync, readdirSync } from 'node:fs';
+import { decodePng } from './png.mjs';
 
 export const base = process.env.SANITY_URL ?? 'http://localhost:5183';
 export const src = process.env.SANITY_SRC ?? 'fixture=fixture';
@@ -97,6 +98,12 @@ export async function openApp({
     deviceScaleFactor: 1,
   });
   if (!quiet) page.on('pageerror', (e) => console.log(`[error] ${e.message}`));
+  await loadApp(page, source);
+  await settled(page);
+  return { browser, page };
+}
+
+export async function loadApp(page, source = src) {
   await page.goto(`${base}/?${source}`, { waitUntil: 'load' });
   await page.waitForFunction(
     () => {
@@ -106,8 +113,99 @@ export async function openApp({
     null,
     { timeout: 180000 },
   );
-  await settled(page);
-  return { browser, page };
+}
+
+export async function openDemo(page, repo) {
+  await page.goto(`${base}/?demo=${repo}`, { waitUntil: 'load' });
+  const ok = await page
+    .waitForFunction(
+      () => {
+        const t = document.querySelector('footer')?.textContent ?? '';
+        return t.includes('files') && !t.includes('indexing');
+      },
+      null,
+      { timeout: 60000 },
+    )
+    .then(() => true)
+    .catch(() => false);
+  if (!ok) {
+    console.log('no demo in this build, run `npm run demo` first: skipped');
+    await page.context().browser()?.close();
+    process.exit(0);
+  }
+}
+
+function pageHelpers() {
+  window.__check = {
+    payload(d, order, keepState = false) {
+      const spanStart = new Uint32Array(order.length + 1);
+      const spans = [];
+      order.forEach((i, k) => {
+        spanStart[k] = spans.length;
+        for (let s = d.spanStart[i]; s < d.spanStart[i + 1]; s++) spans.push(d.spans[s]);
+      });
+      spanStart[order.length] = spans.length;
+      return {
+        lineCount: order.length, langId: d.langId, flags: d.flags, spanStart,
+        lineCols: Uint16Array.from(order.map((i) => d.lineCols[i])),
+        lineIndent: Uint8Array.from(order.map((i) => d.lineIndent[i])),
+        lineState: keepState ? Uint8Array.from(order.map((i) => d.lineState[i])) : new Uint8Array(order.length),
+        spans: Uint32Array.from(spans),
+      };
+    },
+    takeOver() {
+      const app = window.__sanity.app;
+      cancelAnimationFrame(app.raf);
+      app.running = true;
+    },
+    step(seconds) {
+      const app = window.__sanity.app;
+      // Every step drawn: a panel's animation advances as it is drawn.
+      const dt = 1 / 60;
+      for (let t = 0; t < seconds - 1e-9; t += dt) {
+        app.scene.advance(dt);
+        app.scene.render(app.cam, dt);
+      }
+      app.scene.render(app.cam, 0);
+    },
+    pictureDir() {
+      const { layout } = window.__sanity.app;
+      const count = new Map();
+      for (const f of layout.files) {
+        if (!f.media) continue;
+        const d = f.path.split('/').slice(0, -1).join('/');
+        count.set(d, (count.get(d) ?? 0) + 1);
+      }
+      const best = [...count].sort((a, b) => b[1] - a[1])[0][0];
+      return layout.dirs.find((x) => x.path === best);
+    },
+  };
+}
+
+export async function withPageHelpers(page) {
+  await page.addInitScript(pageHelpers);
+  await page.evaluate(pageHelpers);
+}
+
+/** Share of the panel that is not its own background, which is what "the
+ *  content is drawn" means at a zoom where a line is under two pixels. */
+export async function ink(page, clip) {
+  const png = decodePng(await page.screenshot({ type: 'png', clip }));
+  const counts = new Map();
+  for (let i = 0; i < png.data.length; i += 4) {
+    const key = (png.data[i] << 16) | (png.data[i + 1] << 8) | png.data[i + 2];
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  let top = 0;
+  for (const c of counts.values()) top = Math.max(top, c);
+  return { ink: 1 - top / (png.width * png.height), colours: counts.size };
+}
+
+export function camera(page) {
+  return page.evaluate(() => {
+    const c = window.__sanity.app.cam;
+    return { x: c.x, y: c.y, zoom: c.zoom };
+  });
 }
 
 /**
@@ -203,9 +301,7 @@ export async function canvasBox(page) {
   });
 }
 
-export function pixelDiff(decodePng, a, b, threshold = 20, rect = null) {
-  const A = decodePng(a);
-  const B = decodePng(b);
+export function pixelDiff(A, B, threshold = 20, rect = null) {
   // `rect` in device pixels, clamped to the image. Without it a check that
   // means "this panel changed" passes on anything anywhere on screen, and a
   // relayout moves everything, so the count is large whatever happened to the

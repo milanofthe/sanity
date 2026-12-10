@@ -10,26 +10,12 @@
 // `WEBGL_lose_context` makes that testable: it is the same event path a real
 // driver loss takes.
 
-import { decodePng } from './png.mjs';
-import { base, canvasBox, frameOnScreen, launch, settled } from './browser.mjs';
+import { canvasBox, frameOnScreen, ink, launch, openDemo, settled } from './browser.mjs';
 
 const browser = await launch();
 const page = await browser.newPage({ viewport: { width: 1200, height: 800 }, deviceScaleFactor: 1 });
 page.on('pageerror', (e) => console.log(`[error] ${e.message}`));
-await page.goto(`${base}/?demo=pathsim`, { waitUntil: 'load' });
-const ok = await page
-  .waitForFunction(
-    () => (document.querySelector('footer')?.textContent ?? '').includes('files'),
-    null,
-    { timeout: 60000 },
-  )
-  .then(() => true)
-  .catch(() => false);
-if (!ok) {
-  console.log('no demo in this build, run `npm run demo` first: skipped');
-  await browser.close();
-  process.exit(0);
-}
+await openDemo(page, 'pathsim');
 await settled(page);
 await frameOnScreen(page);
 
@@ -40,22 +26,12 @@ const fail = (m) => {
 };
 
 /** How much of the canvas is something other than its most common colour. */
-const ink = async () => {
+const drawn = async () => {
   const box = await canvasBox(page);
-  const png = decodePng(
-    await page.screenshot({ clip: { x: box.x, y: box.y + 40, width: box.w, height: box.h - 60 } }),
-  );
-  const counts = new Map();
-  for (let i = 0; i < png.data.length; i += 4) {
-    const k = (png.data[i] << 16) | (png.data[i + 1] << 8) | png.data[i + 2];
-    counts.set(k, (counts.get(k) ?? 0) + 1);
-  }
-  let top = 0;
-  for (const c of counts.values()) top = Math.max(top, c);
-  return 1 - top / (png.width * png.height);
+  return (await ink(page, { x: box.x, y: box.y + 40, width: box.w, height: box.h - 60 })).ink;
 };
 
-const before = await ink();
+const before = await drawn();
 console.log(`before: ${(before * 100).toFixed(1)}% of the canvas drawn`);
 if (before < 0.1) fail('nothing on the canvas to begin with');
 
@@ -85,7 +61,7 @@ await page.evaluate(() => window.__lose.restoreContext());
 await page.waitForTimeout(2500);
 await settled(page);
 await frameOnScreen(page);
-const after = await ink();
+const after = await drawn();
 const back = await page.evaluate(() => ({
   lost: window.__sanity.app.contextLost,
   files: window.__sanity.app.stats.files,

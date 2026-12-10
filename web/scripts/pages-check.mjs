@@ -58,21 +58,23 @@ const asksAt = async (fit) => {
     const app = window.__sanity.app;
     window.__asks.length = 0;
     const n = app.layout.files.find((f) => f.path === DOC);
-    if (fit === 'all') app.fit(0);
-    else if (fit === 'doc') app.cam.fit(n.x, n.y, n.x + n.w, n.y + n.h, 0.02);
-    else {
-      // The first slide filling the view, where `pushPages` puts it.
-      const { pageGrid, PAGE_GAP } = await import('/src/lib/canvas/layout/tree.ts');
-      const { mediaArea } = await import('/src/lib/canvas/renderer/scene.ts');
-      const pw = n.media.w;
-      const ph = n.media.h;
-      const { cols, rows } = pageGrid(n.media.pages, pw / ph);
+    const { pageGrid, PAGE_GAP } = await import('/src/lib/canvas/layout/tree.ts');
+    const { mediaArea } = await import('/src/lib/canvas/renderer/scene.ts');
+    const pw = n.media.w;
+    const ph = n.media.h;
+    const { cols, rows } = pageGrid(n.media.pages, pw / ph);
+    const grid = () => {
       const { left, top, availW, availH } = mediaArea(n, app.cam.zoom);
       const gridW = cols * pw + (cols - 1) * PAGE_GAP * pw;
       const gridH = rows * ph + (rows - 1) * PAGE_GAP * pw;
       const k = Math.min(availW / gridW, availH / gridH);
-      const x0 = left + (availW - gridW * k) / 2;
-      const y0 = top + (availH - gridH * k) / 2;
+      return { k, x0: left + (availW - gridW * k) / 2, y0: top + (availH - gridH * k) / 2 };
+    };
+    if (fit === 'all') app.fit(0);
+    else if (fit === 'doc') app.cam.fit(n.x, n.y, n.x + n.w, n.y + n.h, 0.02);
+    else {
+      // The first slide filling the view, where `pushPages` puts it.
+      const { k, x0, y0 } = grid();
       app.cam.fit(x0, y0, x0 + pw * k, y0 + ph * k, 0.02);
     }
     for (let i = 0; i < 30; i++) {
@@ -81,17 +83,7 @@ const asksAt = async (fit) => {
     }
     await app.scene.media.settled();
     // Which pages are on screen, from the same geometry `pushPages` uses.
-    const { pageGrid, PAGE_GAP } = await import('/src/lib/canvas/layout/tree.ts');
-    const { mediaArea } = await import('/src/lib/canvas/renderer/scene.ts');
-    const pw = n.media.w;
-    const ph = n.media.h;
-    const { cols, rows } = pageGrid(n.media.pages, pw / ph);
-    const { left, top, availW, availH } = mediaArea(n, app.cam.zoom);
-    const k = Math.min(availW / (cols * pw + (cols - 1) * PAGE_GAP * pw), availH / (rows * ph + (rows - 1) * PAGE_GAP * pw));
-    const gw = cols * pw + (cols - 1) * PAGE_GAP * pw;
-    const gh = rows * ph + (rows - 1) * PAGE_GAP * pw;
-    const x0 = left + (availW - gw * k) / 2;
-    const y0 = top + (availH - gh * k) / 2;
+    const { k, x0, y0 } = grid();
     const [vx0, vy0, vx1, vy1] = app.cam.visibleRect(0);
     window.__visible = [];
     for (let p = 0; p < n.media.pages; p++) {
