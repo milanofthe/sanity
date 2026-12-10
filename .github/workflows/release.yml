@@ -85,9 +85,9 @@ jobs:
       # picks the handful it needs, VP9 and what feeds it, and tells
       # linuxdeploy's GStreamer plugin (`bundleMediaFramework`) to copy those
       # instead of everything the runner has.
-      - name: Gather the GStreamer plugins the AppImage carries
+      - name: Prepare the AppImage bundling environment
         if: ${{ matrix.name == 'Linux' }}
-        run: scripts/appimage-gstreamer.sh "$RUNNER_TEMP/gstreamer" >> "$GITHUB_ENV"
+        run: scripts/appimage-env.sh "$RUNNER_TEMP/gstreamer" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: '. -> target'

@@ -9,4 +9,4 @@ if ! command -v patchelf >/dev/null; then
   exit 1
 fi
 
-env $(bash scripts/appimage-gstreamer.sh target/gstreamer) NO_STRIP=true npx tauri build --bundles appimage
+env $(bash scripts/appimage-env.sh target/gstreamer) NO_STRIP=true npx tauri build --bundles appimage
