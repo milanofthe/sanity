@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  atLuminance, bandColour, dirColours, dirNameColour, luminance, mixToward, pack, rgb,
+  atLuminance, bandColour, contrast, dirColours, dirNameColour, luminance, mixToward, pack, rgb,
 } from './colour.ts';
 
 const CHARCOAL = 0x1e2124;
@@ -130,7 +130,7 @@ const DIR_PALETTE = {
   data: [0x6699cc, 0xc594c5, 0x99c794, 0xf9ae58, 0x65737e, 0xec5f67],
   dirTint: 0.55,
   dirWash: 0.1,
-  surface: { dirBg: CHARCOAL, borderStrong: 0x4f5b66, ink: 0xd8dee9 },
+  surface: { dirBg: CHARCOAL, borderStrong: 0x4f5b66, ink: 0xd8dee9, chrome: 0x303a43 },
 };
 
 test('a branch frame takes its hue where the theme colours frames', () => {
@@ -150,6 +150,7 @@ test('the trunk, and every frame of a theme without frame tint, stay uncoloured'
 });
 
 const HALF_STEP = 0.5 / 255;
+const AA = 4.5;
 const hueRoundingDeg = (chroma: number) => (4 * 60 * HALF_STEP) / chroma;
 
 const hueOf = (hex: number) => {
@@ -160,17 +161,20 @@ const hueOf = (hex: number) => {
   return { deg: 60 * h, chroma: c };
 };
 
-test('a directory name is its frame hue at the luminance of the text', () => {
-  for (const ink of [0xd8dee9, 0x343d46]) {
-    const pal = { ...DIR_PALETTE, surface: { ...DIR_PALETTE.surface, ink } };
+test('a directory name is its branch hue, lifted only as far as readable text needs', () => {
+  for (const chrome of [0x303a43, 0x5a646e]) {
+    const pal = { ...DIR_PALETTE, surface: { ...DIR_PALETTE.surface, chrome } };
     for (let hue = 0; hue < pal.data.length; hue++) {
-      const name = dirNameColour(pal, hue);
-      assert.notEqual(name, null);
-      assert.ok(Math.abs(luminance(name!) - luminance(ink)) <= HALF_STEP, `hue ${hue} on ${ink.toString(16)}`);
-      const a = hueOf(dirColours(pal, hue, 0).edge);
-      const b = hueOf(name!);
+      const name = dirNameColour(pal, hue)!;
+      const a = hueOf(pal.data[hue]);
+      const b = hueOf(name);
       const off = Math.abs(((a.deg - b.deg + 540) % 360) - 180);
       assert.ok(off <= hueRoundingDeg(a.chroma) + hueRoundingDeg(b.chroma), `hue ${hue}: ${a.deg} against ${b.deg}`);
+      if (contrast(pal.data[hue], chrome) >= AA) assert.equal(name, pal.data[hue]);
+      else if (contrast(pal.surface.ink, chrome) >= AA) {
+        assert.ok(contrast(name, chrome) >= AA, `hue ${hue} on ${chrome.toString(16)}`);
+        assert.ok(contrast(atLuminance(name, luminance(name) - 2 * HALF_STEP), chrome) < AA, `hue ${hue} is lifted further than needed`);
+      }
     }
   }
 });

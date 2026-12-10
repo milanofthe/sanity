@@ -131,7 +131,7 @@ export interface DirPalette {
   data: number[];
   dirTint: number;
   dirWash: number;
-  surface: { dirBg: number; borderStrong: number; ink: number };
+  surface: { dirBg: number; borderStrong: number; ink: number; chrome: number };
 }
 
 /**
@@ -154,7 +154,31 @@ export function dirColours(
   };
 }
 
+// https://www.w3.org/TR/WCAG21/#dfn-relative-luminance and #contrast-minimum
+const WCAG_AA_TEXT_CONTRAST = 4.5;
+const linear = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+
+export function contrast(a: number, b: number): number {
+  const [la, lb] = [a, b].map((hex) => {
+    const [r, g, bl] = rgb(hex).map(linear);
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+  });
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+
+const HALF_CHANNEL_STEP = 0.5 / 255;
+
 export function dirNameColour(pal: DirPalette, hue: number): number | null {
-  const { edge, coloured } = dirColours(pal, hue, 0);
-  return coloured ? atLuminance(edge, luminance(pal.surface.ink)) : null;
+  if (!dirColours(pal, hue, 0).coloured) return null;
+  const colour = pal.data[hue];
+  const readable = (c: number) => contrast(c, pal.surface.chrome) >= WCAG_AA_TEXT_CONTRAST;
+  if (readable(colour)) return colour;
+  let far = luminance(colour);
+  let near = luminance(pal.surface.ink);
+  while (Math.abs(near - far) > HALF_CHANNEL_STEP) {
+    const mid = (far + near) / 2;
+    if (readable(atLuminance(colour, mid))) near = mid;
+    else far = mid;
+  }
+  return atLuminance(colour, near);
 }
