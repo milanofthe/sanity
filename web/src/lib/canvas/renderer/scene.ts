@@ -154,6 +154,12 @@ export interface FrameStats {
   rectQuads: number;
   pxPerLine: number;
   cpuMs: number;
+  detailWrites: number;
+  tiles: number;
+  tileMs: number;
+  restMs: number;
+  far: boolean;
+  tileLevel: number;
 }
 
 /**
@@ -867,7 +873,12 @@ export class Scene {
   stats: FrameStats = {
     visibleFiles: 0, overviewQuads: 0, spanQuads: 0, glyphQuads: 0,
     rectQuads: 0, pxPerLine: 0, cpuMs: 0, streamMs: 0,
+    detailWrites: 0, tiles: 0, tileMs: 0, restMs: 0, far: false, tileLevel: 0,
   };
+  private frameTiles = 0;
+  private frameTileMs = 0;
+  private frameRestMs = 0;
+  private frameWrites = 0;
 
   constructor(gl: GL, public layout: Layout, private text: TextSource, private pal: Palette) {
     this.gl = gl;
@@ -1691,6 +1702,10 @@ export class Scene {
     let visibleFiles: number;
     let overviewQuads = 0;
     let rectQuads = 0;
+    this.frameTiles = 0;
+    this.frameTileMs = 0;
+    this.frameRestMs = 0;
+    this.frameWrites = 0;
     if (this.farView(cam)) {
       visibleFiles = this.renderFar(cam, dt);
     } else {
@@ -1712,11 +1727,18 @@ export class Scene {
       pxPerLine: metrics.lineHeight * cam.zoom,
       cpuMs: performance.now() - t0,
       streamMs: 0,
+      detailWrites: 0,
+      tiles: this.frameTiles,
+      tileMs: this.frameTileMs,
+      restMs: this.frameRestMs,
+      far: this.far,
+      tileLevel: this.tileLevel(cam),
     };
     // After the frame is drawn and measured: what it writes shows next frame.
     const ts = performance.now();
     this.stream(this.frameNo);
     this.stats.streamMs = performance.now() - ts;
+    this.stats.detailWrites = this.frameWrites;
   }
 
   /**
@@ -2826,7 +2848,11 @@ export class Scene {
       const stale = r !== null && r.dirty && r.x === cam.x && r.y === cam.y
         && r.zoom === cam.zoom && now - r.renderedAt < REST_MIN_MS;
       const drewRest = !stale && !this.restFits(cam);
-      if (drewRest) this.renderRest(cam, (f) => live.has(f));
+      if (drewRest) {
+        const tr = performance.now();
+        this.renderRest(cam, (f) => live.has(f));
+        this.frameRestMs += performance.now() - tr;
+      }
       const rr = this.rest!;
       this.tilesPending = stale || rr.dirty || (rr.lacking && rr.retries < TILE_RETRIES);
       // Rendered with y up, so drawn with v flipped.
@@ -2949,6 +2975,8 @@ export class Scene {
       if (!had) missing--;
       done++;
     }
+    this.frameTiles += done;
+    if (done > 0) this.frameTileMs += performance.now() - t0;
     return { missing, done, pending: done < todo.length || waiting };
   }
 
@@ -3070,6 +3098,7 @@ export class Scene {
       f.detail = slot;
       this.detailBytes += bytes;
       this.detailed.add(f);
+      this.frameWrites++;
       this.streamPending = true;
     }
   }

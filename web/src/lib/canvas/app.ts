@@ -15,7 +15,7 @@ import { decodeFile, type FileData } from '$lib/canvas/data/wire';
 import { createContext } from '$lib/canvas/renderer/gl';
 import { MediaTextures } from '$lib/canvas/renderer/mediatex';
 import { Resampler } from '$lib/canvas/renderer/resample';
-import { Scene, type TextSource } from '$lib/canvas/renderer/scene';
+import { Scene, type FrameStats, type TextSource } from '$lib/canvas/renderer/scene';
 import { metrics, timing } from '$lib/metrics';
 import {
   bandsFromQuery, lodBands, lodName, lodWeights, setBands, type LodName,
@@ -49,6 +49,12 @@ export interface CanvasStats {
    *  It is also the signal an adaptive frame rate would need: a settled canvas
    *  that nobody is panning has nothing to redraw. */
   settling: boolean;
+  gapMs: number;
+  uploads: number;
+  uploadMs: number;
+  advanceMs: number;
+  pictureMs: number;
+  scene: FrameStats | null;
 }
 
 /** What the chrome has to supply to open a repository. */
@@ -250,8 +256,9 @@ export class CanvasApp {
   stats: CanvasStats = {
     files: 0, totalLines: 0, visibleFiles: 0, lod: 'structure', pxPerLine: 0,
     quads: 0, cpuMs: 0, frameMs: 0, vramMb: 0, fill: 0, indexing: 0, bands: '',
-    settling: false,
+    settling: false, gapMs: 0, uploads: 0, uploadMs: 0, advanceMs: 0, pictureMs: 0, scene: null,
   };
+  private pictureMsWas = 0;
 
   /** Called after each frame so the chrome can render the status bar. */
   onStats: ((s: CanvasStats) => void) | null = null;
@@ -287,7 +294,7 @@ export class CanvasApp {
         }
         this.invalidate();
       },
-      bench: (seconds = 12) => this.bench(seconds),
+      bench: (seconds = 12, onFrame?: (s: CanvasStats) => void) => this.bench(seconds, onFrame),
       relayout: () => {
         if (this.lastSource) this.open(this.lastSource);
       },
@@ -1185,13 +1192,16 @@ export class CanvasApp {
     this.lastFrame = now;
 
     const uploaded = this.pending.length;
+    const tu = performance.now();
     this.uploadBudget();
+    const ta = performance.now();
     this.releaseAppear(interval);
 
     // Advance first, draw second, and only draw if that changed the picture.
     // A fading glow ticks for ninety seconds and is worth drawing thirty
     // times; the difference used to be 5400 frames.
     const state = this.scene?.advance(dt) ?? { redraw: false, ticking: false };
+    const advanceMs = performance.now() - ta;
 
     // Everything that can change the picture without anyone asking.
     if (
@@ -1230,6 +1240,9 @@ export class CanvasApp {
       this.scene.render(this.cam, dt);
       const s = this.scene.stats;
       const tex = this.scene.textures.stats();
+      const media = this.scene.media?.stats();
+      const pictureMs = media ? Math.max(0, media.uploadMs - this.pictureMsWas) : 0;
+      this.pictureMsWas = media?.uploadMs ?? 0;
       this.stats = {
         files: this.layout.files.length,
         totalLines: this.layout.totalLines,
@@ -1241,13 +1254,19 @@ export class CanvasApp {
         frameMs: this.frameMs,
         // Code textures and pictures together: two budgets in one number,
         // because what matters is what the process holds.
-        vramMb: (tex.bytes + (this.scene.media?.stats().bytes ?? 0)) / 1048576,
+        vramMb: (tex.bytes + (media?.bytes ?? 0)) / 1048576,
         fill: this.fill,
         indexing: this.pending.length ? this.uploaded / this.layout.files.length : 0,
         bands:
           `${lodBands.tokensFrom}-${lodBands.tokensTo}/` +
           `${lodBands.textFrom}-${lodBands.textTo}`,
         settling: this.settling(),
+        gapMs: interval,
+        uploads: uploaded - this.pending.length,
+        uploadMs: ta - tu,
+        advanceMs,
+        pictureMs,
+        scene: s,
       };
       this.onStats?.(this.stats);
     }
@@ -1483,7 +1502,7 @@ export class CanvasApp {
 
   /** Sweep from fully zoomed out to readable text and back, reporting the
    *  frame time distribution. Measured rather than eyeballed. */
-  bench(seconds = 12): Promise<string> {
+  bench(seconds = 12, onFrame?: (s: CanvasStats) => void): Promise<string> {
     return new Promise((resolve) => {
       const cpu: number[] = [];
       const wall: number[] = [];
@@ -1526,6 +1545,7 @@ export class CanvasApp {
         if (this.drawn !== seen) {
           seen = this.drawn;
           cpu.push(this.stats.cpuMs);
+          onFrame?.(this.stats);
           // The gap since the frame before, raw. `stats.frameMs` is smoothed
           // over the last frames, so one long pause before the sweep starts
           // decays through thirty of its samples and shows up as a p99 that

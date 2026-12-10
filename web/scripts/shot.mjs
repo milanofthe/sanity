@@ -3,7 +3,7 @@
 // change gets verified without a human having to stare at it.
 
 import { mkdirSync } from 'node:fs';
-import { launch, settled } from './browser.mjs';
+import { launch, settled, streamFrames } from './browser.mjs';
 
 const base = process.env.SANITY_URL ?? 'http://localhost:5183';
 const files = process.env.SANITY_FILES ?? '400';
@@ -60,7 +60,8 @@ for (const [name, zoom] of stops) {
 }
 
 // Benchmark sweep through the whole zoom range.
-const line = await page.evaluate(() => window.__sanity.bench(12));
+await streamFrames(page);
+const line = await page.evaluate(() => window.__sanity.bench(12, window.__frame));
 console.log(line);
 
 await browser.close();
