@@ -36,7 +36,7 @@ import { MediaTextures } from './mediatex';
 import { isVector } from './imagedecode';
 import { SpatialGrid } from '$lib/canvas/spatial';
 import {
-  branchHues, labelAt, MIN_LABELLED, PLATE_PAD, placeLabels, type Placement, type ScreenDir,
+  labelAt, MIN_LABELLED, PLATE_PAD, placeLabels, type Placement, type ScreenDir,
 } from '$lib/canvas/dirlabels';
 import { TILE_GUTTER, TileCache, tileWorld } from './tiles';
 import { sharedPool, type RasterPool } from './rasterpool';
@@ -587,6 +587,10 @@ export class Scene {
    *  `branchHues`. */
   private branch = new Map<string, number>();
 
+  setBranches(hues: Map<string, number>): void {
+    this.branch = hues;
+  }
+
   textures: OverviewTextures;
   atlas: GlyphAtlas;
 
@@ -1020,7 +1024,6 @@ export class Scene {
     files.forEach((n, i) => this.nodeIndex.set(n.path, i));
     this.dirIndex.clear();
     dirs.forEach((d, i) => this.dirIndex.set(d.path, i));
-    this.branch = branchHues(this.layout.root, this.pal.data.length);
     this.byNode = new Array(files.length);
     for (const [path, f] of this.files) {
       const i = this.nodeIndex.get(path);
@@ -1148,7 +1151,6 @@ export class Scene {
     this.spanFlat = new Float32Array(pal.token.length * 3);
     this.ovFlat = new Float32Array(pal.token.length * 3);
     this.writeKindFlat();
-    this.branch = branchHues(this.layout.root, pal.data.length);
     this.textures.setColors(pal.overview);
     const pool = this.pool;
     for (const f of this.files.values()) {

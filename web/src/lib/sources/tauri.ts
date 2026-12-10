@@ -406,7 +406,7 @@ export function openLoaded(app: CanvasApp, keepView = false, filling = false): v
       // contents were never read, so there is nothing to draw in it.
       stub: f.ignored === true || project.modeForPath(f.path) === 'reduced',
     }))
-    .filter((e) => project.modeForPath(e.path) !== 'off');
+    .filter((e) => project.laysOut(e.path));
 
   text.onLoad = () => app.invalidate();
   // Pictures first at thumbnail size, in the background: the canvas opens on
@@ -418,6 +418,7 @@ export function openLoaded(app: CanvasApp, keepView = false, filling = false): v
   app.open(
     {
       entries,
+      projectFiles: files,
       payload: (p) => (shownRows ? shownPayloads.get(p) : undefined) ?? payloads.get(p),
       text,
       find,
@@ -513,6 +514,15 @@ function patchIndex(rows: ScanFile[], removed: string[], groups: ScanResult['gro
   project.refreshGroups(groups);
 }
 
+function laidOutPart(
+  fresh: Map<string, FileData>, removed: string[],
+): { fresh: Map<string, FileData>; removed: string[] } {
+  return {
+    fresh: new Map([...fresh].filter(([path]) => project.laysOut(path))),
+    removed: removed.filter((path) => project.laysOut(path)),
+  };
+}
+
 /** Forget files that are gone. Always structural: the treemap loses a leaf. */
 async function forget(paths: string[]): Promise<void> {
   if (paths.length === 0) return;
@@ -582,14 +592,15 @@ export async function watchRepo(app: CanvasApp): Promise<UnlistenFn> {
         // is left alone. Coming back to the present is one step from the
         // commit to the working tree as it then is, this batch included.
         if (inHistory()) return;
+        const shown = laidOutPart(fresh, batch.removed);
         let structural = await app.applyBatch(
-          fresh, batch.removed, () => restructure(app), true,
+          shown.fresh, shown.removed, () => restructure(app), true,
         );
         // A picture that changed is a new version, which is in the index
         // rather than in the payload: without it the picture keeps its key
         // and is drawn as it was. See canvas/mediakey.ts.
         const pictures = new Set(scan?.files.filter((f) => f.media).map((f) => f.path));
-        if (!structural && [...fresh.keys()].some((p) => pictures.has(p))) {
+        if (!structural && [...shown.fresh.keys()].some((p) => pictures.has(p))) {
           await restructure(app);
           structural = true;
         }
@@ -847,7 +858,8 @@ async function stepTo(app: CanvasApp, index: number, fit = true): Promise<void> 
     shownRows = null;
     shownPayloads.clear();
   }
-  await app.applyBatch(fresh, header.removed, async () => openLoaded(app, true), true);
+  const shown = laidOutPart(fresh, header.removed);
+  await app.applyBatch(shown.fresh, shown.removed, async () => openLoaded(app, true), true);
   // The whole project, which is what a step can have moved: a commit that
   // adds or removes files is laid out again, and its panels slide to their
   // new places.

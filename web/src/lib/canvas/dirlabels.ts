@@ -12,7 +12,6 @@
 // The renderer measures the directories on screen, calls `placeLabels`, and
 // draws what comes back.
 
-import type { DirNode } from './layout/tree';
 import type { Rect } from './layout/treemap';
 
 /**
@@ -259,24 +258,58 @@ const BRANCH_ORDER = [0, 3, 2, 1, 4, 5];
  * when its siblings changed, and said nothing: two siblings came out in
  * unrelated colours and a directory had nothing in common with its parent.
  */
-export function branchHues(root: DirNode, hues: number): Map<string, number> {
+export function branchHues(
+  files: readonly SizedFile[], dirs: readonly string[], hues: number,
+): Map<string, number> {
   const out = new Map<string, number>();
   const order = BRANCH_ORDER.filter((i) => i < hues);
   if (order.length === 0) return out;
-  const dirsOf = (d: DirNode) => d.children.filter((c): c is DirNode => c.kind === 'dir');
 
-  let trunk = root;
-  for (;;) {
-    out.set(trunk.path, -1);
-    const sub = dirsOf(trunk);
-    if (sub.length !== 1 || sub[0].area < 0.5 * trunk.area) break;
-    trunk = sub[0];
+  let trunk = '';
+  let below = sizesBelow(files, trunk);
+  while (below.children.size === 1) {
+    const [[only, size]] = below.children;
+    if (size < 0.5 * below.total) break;
+    trunk = only;
+    below = sizesBelow(files, trunk);
   }
-  const branches = dirsOf(trunk).sort((a, b) => b.area - a.area || (a.path < b.path ? -1 : 1));
-  const paint = (d: DirNode, hue: number) => {
-    out.set(d.path, hue);
-    for (const c of dirsOf(d)) paint(c, hue);
-  };
-  branches.forEach((b, i) => paint(b, order[i % order.length]));
+  const ranked = [...below.children].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+  const branch = new Map(ranked.map(([path], i) => [path, order[i % order.length]]));
+  const from = trunk ? trunk.length + 1 : 0;
+  for (const d of dirs) {
+    if (d === trunk || !within(d, trunk)) {
+      out.set(d, -1);
+      continue;
+    }
+    const cut = d.indexOf('/', from);
+    out.set(d, branch.get(cut < 0 ? d : d.slice(0, cut)) ?? -1);
+  }
   return out;
+}
+
+export interface SizedFile {
+  path: string;
+  lineCount: number;
+}
+
+export function within(path: string, dir: string): boolean {
+  return dir === '' || path.startsWith(`${dir}/`);
+}
+
+function sizesBelow(
+  files: readonly SizedFile[], dir: string,
+): { total: number; children: Map<string, number> } {
+  const children = new Map<string, number>();
+  let total = 0;
+  const from = dir ? dir.length + 1 : 0;
+  for (const f of files) {
+    if (!within(f.path, dir)) continue;
+    const size = Math.max(1, f.lineCount);
+    total += size;
+    const cut = f.path.indexOf('/', from);
+    if (cut < 0) continue;
+    const child = f.path.slice(0, cut);
+    children.set(child, (children.get(child) ?? 0) + size);
+  }
+  return { total, children };
 }

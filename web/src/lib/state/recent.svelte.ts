@@ -15,6 +15,7 @@ export interface Settings {
 	dirLabels: boolean;
 	historyFollow: boolean;
 	expandDocuments: boolean;
+	viewRoot?: string;
 }
 
 interface Entry {
