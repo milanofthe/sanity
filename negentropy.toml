@@ -1,0 +1,17 @@
+public = ["crates/sanity-core/src/wire.rs", "web/src/lib/canvas/data/wire.ts"]
+constants = ["web/src/lib/metrics.ts"]
+
+[[reported]]
+check = "environment"
+match = '^src-tauri/src/lib\.rs: .*std::env::var'
+reason = "src-tauri/src/lib.rs is the body of the sanity binary in Tauri's lib and main split, main.rs only calls run() and no other crate links sanity_lib, so these are the binary reading its own environment at startup."
+
+[[reported]]
+check = "print"
+match = '^src-tauri/src/(lib|video)\.rs: .*eprintln!'
+reason = "src-tauri is the sanity binary and not a library, and these lines are its terminal output, the SANITY_WATCH_LOG diagnostics and the path of a written export."
+
+[[reported]]
+check = "print"
+match = '^web/src/lib/sources/tauri\.ts: .*console\.log\(message\)'
+reason = "This line is the sink of uiLog, the logger of the frontend, which writes to the webview console and forwards the same line to the terminal."
