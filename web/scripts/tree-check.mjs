@@ -20,6 +20,12 @@ const open = async (query) => {
 };
 const rowPaths = () => page.$$eval('.file-tree .tree-row .name', (els) => els.map((e) => e.textContent));
 const row = (name) => page.locator('.file-tree .tree-row').filter({ has: page.getByRole('button', { name, exact: true }) }).first();
+const item = (name) => row(name).locator('..');
+const rowsBecome = (n) => page.waitForFunction((want) => document.querySelectorAll('.file-tree .tree-row').length === want, n, { timeout: 5000 }).then(() => true, () => false);
+const rested = async () => {
+  await page.waitForFunction(() => document.querySelector('.file-tree').getAnimations({ subtree: true }).length === 0, null, { timeout: 5000 });
+  await settled(page);
+};
 const canvasWidth = () => page.evaluate(() => document.querySelector('canvas').getBoundingClientRect().width);
 const whole = () => page.evaluate(() => {
   const app = window.__sanity.app;
@@ -41,9 +47,43 @@ const rail = await page.evaluate(() => document.querySelector('.file-tree').getB
 const full = await canvasWidth();
 report((await shown()) === 0 && rail > 0 && full === 1400 - rail, `the tree starts as a ${rail} px rail, the canvas has the rest, ${full} px`);
 await page.locator('.file-tree button[aria-pressed]').click();
-await settled(page);
+await rested();
 const narrowed = await canvasWidth();
 report((await shown()) === 1 && narrowed < full, `the rail's button unfolds it, the canvas ${full} to ${narrowed} px wide`);
+await page.keyboard.press('ControlOrMeta+b');
+await rested();
+const motion = await page.evaluate(async () => {
+  const app = window.__sanity.app;
+  const canvas = document.querySelector('canvas');
+  const gl = canvas.getContext('webgl2');
+  const px = new Uint8Array(4);
+  let resized = 0;
+  let cleared = 0;
+  const watch = new ResizeObserver(() => {
+    resized++;
+    gl.readPixels(gl.drawingBufferWidth >> 1, gl.drawingBufferHeight >> 1, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    if (px[0] + px[1] + px[2] === 0) cleared++;
+  });
+  watch.observe(canvas);
+  const widths = new Set();
+  let frames = 0;
+  let fitted = 0;
+  document.querySelector('.file-tree button[aria-pressed]').click();
+  const until = performance.now() + 500;
+  while (performance.now() < until) {
+    await new Promise((r) => requestAnimationFrame(r));
+    frames++;
+    widths.add(canvas.clientWidth);
+    if (app.cam.shows(app.layout.bounds)) fitted++;
+  }
+  watch.disconnect();
+  return { frames, fitted, widths: widths.size, resized, cleared };
+});
+await rested();
+report(
+  motion.widths > 2 && motion.fitted === motion.frames && motion.cleared === 0,
+  `unfolding it animates the canvas through ${motion.widths} widths, the project fitted in all ${motion.frames} frames, ${motion.cleared} of ${motion.resized} resizes leaving the canvas blank`,
+);
 report(await whole(), 'the project fitted before stays fitted, all of it on screen');
 
 const top = await page.evaluate(() => {
@@ -58,7 +98,7 @@ report(first.length === top.rows, `the tree lists the ${top.rows} entries at the
 
 await page.mouse.click(900, 500);
 await page.keyboard.press('ControlOrMeta+b');
-await settled(page);
+await rested();
 report((await shown()) === 0 && (await canvasWidth()) === full, 'Cmd or Ctrl and B folds it back to the rail and the canvas widens again');
 report(await whole(), 'and the project is still fitted');
 await page.evaluate(() => {
@@ -69,7 +109,7 @@ await page.evaluate(() => {
 await settled(page);
 const zoomed = await view();
 await page.keyboard.press('ControlOrMeta+b');
-await settled(page);
+await rested();
 const toggled = await view();
 report((await shown()) === 1, 'and unfolds it again');
 report(
@@ -80,8 +120,52 @@ report(
 await row(top.name).locator('.fold').click();
 const unfolded = await rowPaths();
 report(unfolded.length === top.rows + top.own, `unfolding ${top.dir} adds its ${top.own} rows (${unfolded.length - top.rows})`);
+const slid = await page.evaluate(async () => {
+  const group = document.querySelector('.file-tree [role=group]');
+  const start = group.getBoundingClientRect().height;
+  await new Promise((r) => setTimeout(r, 400));
+  return { start, end: group.getBoundingClientRect().height };
+});
+report(slid.start < slid.end, `its children slide open, ${slid.start.toFixed(0)} to ${slid.end.toFixed(0)} px`);
+const lines = await page.evaluate((name) => {
+  const parent = [...document.querySelectorAll('.file-tree [role=treeitem]')].find((i) => i.querySelector('.name').title === name);
+  const fold = parent.querySelector('.fold').getBoundingClientRect();
+  const trunk = fold.left + fold.width / 2;
+  const kids = [...parent.querySelector('[role=group]').children];
+  const at = (el) => {
+    const box = el.getBoundingClientRect();
+    const v = getComputedStyle(el, '::before');
+    const h = getComputedStyle(el, '::after');
+    return {
+      x: box.left + parseFloat(v.left),
+      down: parseFloat(v.height),
+      elbow: parseFloat(h.top),
+      whole: [v.left, v.height, h.top, h.width].every((p) => Number.isInteger(parseFloat(p))),
+      row: el.querySelector('.tree-row').getBoundingClientRect().height,
+    };
+  };
+  return { trunk, kids: kids.map(at) };
+}, top.name);
+const lastKid = lines.kids.at(-1);
+report(
+  lines.kids.every((k) => Math.abs(k.x - lines.trunk) <= 1 && k.whole && k.elbow === k.row / 2)
+    && lines.kids.slice(0, -1).every((k) => k.down >= k.row) && lastKid.down === lastKid.row / 2,
+  `each of the ${lines.kids.length} children hangs off a line under its parent's chevron, on whole pixels, the last one ending in a corner`,
+);
 await row(top.name).locator('.fold').click();
-report((await rowPaths()).length === top.rows, 'folding it takes them away again');
+report(await rowsBecome(top.rows), 'folding it takes them away again');
+await page.emulateMedia({ reducedMotion: 'reduce' });
+await row(top.name).locator('.fold').click();
+const still = await page.evaluate(async () => {
+  const group = document.querySelector('.file-tree [role=group]');
+  const start = group.getBoundingClientRect().height;
+  await new Promise((r) => setTimeout(r, 400));
+  return { start, end: group.getBoundingClientRect().height };
+});
+report(still.start === still.end, `with reduced motion they are there at once, ${still.start.toFixed(0)} px`);
+await row(top.name).locator('.fold').click();
+await page.emulateMedia({ reducedMotion: 'no-preference' });
+await rowsBecome(top.rows);
 
 const inks = await page.evaluate(async (path) => {
   const url = (part) => performance.getEntriesByType('resource').map((e) => e.name).find((n) => n.includes(part));
@@ -91,7 +175,7 @@ const inks = await page.evaluate(async (path) => {
   const app = window.__sanity.app;
   const dir = app.layout.dirs.find((d) => d.path === path);
   const row = [...document.querySelectorAll('.file-tree .tree-row')].find((r) => r.querySelector('.name').title === dir.name);
-  const file = [...document.querySelectorAll('.file-tree .tree-row')].find((r) => !r.hasAttribute('aria-expanded'));
+  const file = document.querySelector('.file-tree [role=treeitem]:not([aria-expanded]) > .tree-row');
   const toRgb = (hex) => {
     const probe = document.createElement('i');
     probe.style.color = hex;
@@ -141,13 +225,13 @@ report(
 await row(top.name).locator('.name').focus();
 await page.keyboard.press('ArrowRight');
 const opened = (await rowPaths()).length;
-const expanded = await row(top.name).getAttribute('aria-expanded');
+const expanded = await item(top.name).getAttribute('aria-expanded');
 await page.keyboard.press('ArrowDown');
 const below = await page.evaluate(() => document.activeElement.closest('[role=treeitem]').getAttribute('aria-level'));
 await page.keyboard.press('ArrowUp');
 await page.keyboard.press('ArrowLeft');
 report(
-  opened === top.rows + top.own && expanded === 'true' && below === '2' && (await rowPaths()).length === top.rows,
+  opened === top.rows + top.own && expanded === 'true' && below === '2' && (await rowsBecome(top.rows)),
   'the right arrow unfolds, the down arrow moves into it, the left arrow folds it again',
 );
 
@@ -224,7 +308,7 @@ const large = await page.evaluate(async () => {
   const dirs = app.layout.root.children.filter((c) => c.kind === 'dir');
   const biggest = dirs.sort((a, b) => b.children.length - a.children.length)[0];
   const fold = [...document.querySelectorAll('.file-tree .tree-row')]
-    .find((r) => r.querySelector('.name')?.textContent === biggest.name).querySelector('.fold');
+    .find((r) => r.querySelector('.name')?.title === biggest.name).querySelector('.fold');
   let t0 = performance.now();
   fold.click();
   await flush();

@@ -1,10 +1,11 @@
 <script lang="ts">
 	import IconButton from '$lib/ui/IconButton.svelte';
 	import TreeRow from '$lib/ui/TreeRow.svelte';
-	import { crumbsTo, treeRows, type TreeRow as Row } from '$lib/filetree';
+	import { crumbsTo, treeChildren, type TreeEntry } from '$lib/filetree';
 	import { dirColours } from '$lib/canvas/colour';
 	import { css, readPalette, type ThemeId } from '$lib/theme';
 	import type { LaidOutTree } from '$lib/canvas/app';
+	import type { DirNode } from '$lib/canvas/layout/tree';
 
 	let {
 		tree,
@@ -30,7 +31,6 @@
 
 	let open = $state.raw(new Set<string>());
 
-	const rows = $derived(tree && expanded ? treeRows(tree.root, open) : []);
 	const crumbs = $derived(crumbsTo(root, name));
 	const palette = $derived.by(() => {
 		void theme;
@@ -43,12 +43,33 @@
 		open = next;
 	}
 
-	function ink(r: Row): string | null {
-		if (!r.folder) return null;
-		const c = dirColours(palette, tree?.hues.get(r.path) ?? -1, r.layoutDepth);
+	function ink(e: TreeEntry): string | null {
+		if (!e.dir) return null;
+		const c = dirColours(palette, tree?.hues.get(e.path) ?? -1, e.layoutDepth);
 		return c.coloured ? css(c.edge) : null;
 	}
 </script>
+
+{#snippet branch(dir: DirNode, level: number)}
+	{@const entries = treeChildren(dir)}
+	{#each entries as e, i (e.path)}
+		{@const sub = e.dir}
+		<TreeRow
+			label={e.name}
+			{level}
+			last={i === entries.length - 1}
+			open={sub ? open.has(e.path) : null}
+			ink={ink(e)}
+			faint={e.stub}
+			action={sub ? { icon: 'subtree', label: `Draw ${e.name} as the root` } : undefined}
+			onclick={() => onfly?.(e.path, sub !== null)}
+			ontoggle={() => toggle(e.path)}
+			onaction={() => onroot?.(e.path)}
+		>
+			{#if sub}{@render branch(sub, level + 1)}{/if}
+		</TreeRow>
+	{/each}
+{/snippet}
 
 <aside class="file-tree" class:expanded>
 	<div class="head">
@@ -66,21 +87,9 @@
 			</nav>
 		{/if}
 	</div>
-	{#if expanded}
+	{#if expanded && tree}
 		<div class="rows" role="tree" aria-label="Files">
-			{#each rows as r (r.path)}
-				<TreeRow
-					label={r.name}
-					depth={r.depth}
-					open={r.folder ? r.open : null}
-					ink={ink(r)}
-					faint={r.stub}
-					action={r.folder ? { icon: 'subtree', label: `Draw ${r.name} as the root` } : undefined}
-					onclick={() => onfly?.(r.path, r.folder)}
-					ontoggle={() => toggle(r.path)}
-					onaction={() => onroot?.(r.path)}
-				/>
-			{/each}
+			{@render branch(tree.root, 1)}
 		</div>
 	{/if}
 </aside>
@@ -94,6 +103,8 @@
 		background: var(--bg-panel);
 		border-right: var(--sep-w) solid var(--border);
 		user-select: none;
+		overflow: hidden;
+		transition: width var(--dur-2) ease-out;
 	}
 	.file-tree.expanded {
 		width: var(--w-menu-m);

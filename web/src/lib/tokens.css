@@ -153,7 +153,7 @@
 	--w-menu-l: 440px;
 	--w-rail: var(--toolbar-h);
 	--tree-indent: var(--sp-4);
-	--tree-guide: var(--border);
+	--tree-guide: var(--border-strong);
 
 	/* Letter spacing, for the one place type is tracked out: a label set in
 	   capitals. Everything else is set as the font was drawn. */

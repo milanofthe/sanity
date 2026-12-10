@@ -1,13 +1,11 @@
 import type { DirNode, FileNode } from '$lib/canvas/layout/tree';
 
-export interface TreeRow {
+export interface TreeEntry {
   path: string;
   name: string;
-  depth: number;
   layoutDepth: number;
-  folder: boolean;
-  open: boolean;
   stub: boolean;
+  dir: DirNode | null;
 }
 
 export interface Crumb {
@@ -27,25 +25,17 @@ export function crumbsTo(dir: string, projectName: string): Crumb[] {
   ];
 }
 
-export function treeRows(root: DirNode, open: ReadonlySet<string>): TreeRow[] {
-  const rows: TreeRow[] = [];
-  const fileRow = (f: FileNode, depth: number, dir: DirNode): TreeRow => ({
-    path: f.path, name: f.name, depth, layoutDepth: dir.depth + 1, folder: false, open: false, stub: f.stub,
+export function treeChildren(dir: DirNode): TreeEntry[] {
+  const file = (f: FileNode): TreeEntry => ({
+    path: f.path, name: f.name, layoutDepth: dir.depth + 1, stub: f.stub, dir: null,
   });
-  const walk = (dir: DirNode, depth: number) => {
-    for (const c of dir.children) {
-      if (c.kind !== 'dir') continue;
-      const unfolded = open.has(c.path);
-      rows.push({
-        path: c.path, name: c.name, depth, layoutDepth: c.depth, folder: true, open: unfolded, stub: false,
-      });
-      if (unfolded) walk(c, depth + 1);
-    }
-    for (const c of dir.children) {
-      if (c.kind === 'file') rows.push(fileRow(c, depth, dir));
-      else if (c.kind === 'stubs') for (const f of c.children) rows.push(fileRow(f, depth, dir));
-    }
-  };
-  walk(root, 0);
-  return rows;
+  const entries: TreeEntry[] = [];
+  for (const c of dir.children) {
+    if (c.kind === 'dir') entries.push({ path: c.path, name: c.name, layoutDepth: c.depth, stub: false, dir: c });
+  }
+  for (const c of dir.children) {
+    if (c.kind === 'file') entries.push(file(c));
+    else if (c.kind === 'stubs') entries.push(...c.children.map(file));
+  }
+  return entries;
 }

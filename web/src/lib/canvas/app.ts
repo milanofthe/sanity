@@ -326,6 +326,7 @@ export class CanvasApp {
     this.canvas.height = Math.round(h * dpr);
     this.cam.resize(w, h, this.layout?.bounds ?? null);
     this.cam.dpr = dpr;
+    this.drawNow();
   }
 
   /** Replace the whole scene. Layout runs synchronously, texture upload is
@@ -905,7 +906,14 @@ export class CanvasApp {
    *  change the browser is about to take a picture of; see `ui.setTheme`. */
   repaintTheme(): void {
     this.refreshTheme();
+    this.drawNow();
+  }
+
+  private drawNow(): void {
     if (this.capturing || !this.scene) return;
+    cancelAnimationFrame(this.raf);
+    this.running = true;
+    this.dirty = true;
     this.frame(performance.now());
   }
 

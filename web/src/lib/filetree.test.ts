@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { crumbsTo, folderName, treeRows } from './filetree.ts';
+import { crumbsTo, folderName, treeChildren } from './filetree.ts';
 import { computeLayout, type FileEntry } from './canvas/layout/tree.ts';
 
 const entry = (path: string, stub = false): FileEntry => ({ path, lineCount: 30, maxCols: 40, stub });
@@ -17,26 +17,15 @@ const layout = computeLayout(
   { w: 1400, h: 900 },
 );
 
-test('a folded directory produces one row and none of its contents', () => {
-  const rows = treeRows(layout.root, new Set());
-  assert.deepEqual(rows.map((r) => r.path), ['docs', 'src', 'README.md']);
-  assert.ok(rows.every((r) => r.depth === 0));
-});
-
-test('an unfolded directory lists its directories first, then its files, stubs included', () => {
-  const rows = treeRows(layout.root, new Set(['src', 'src/core']));
-  assert.deepEqual(
-    rows.map((r) => `${r.depth} ${r.path}`),
-    ['0 docs', '0 src', '1 src/core', '2 src/core/a.ts', '2 src/core/b.ts', '2 src/core/gen.json',
-      '1 src/main.ts', '0 README.md'],
-  );
-  assert.equal(rows.find((r) => r.path === 'src/core/gen.json')?.stub, true);
-  assert.equal(rows.find((r) => r.path === 'src')?.open, true);
-});
-
-test('a directory inside a folded one stays hidden even when it is marked open', () => {
-  const rows = treeRows(layout.root, new Set(['src/core']));
-  assert.ok(!rows.some((r) => r.path.startsWith('src/')));
+test('a directory lists its directories first, then its files, stubs included', () => {
+  assert.deepEqual(treeChildren(layout.root).map((e) => e.path), ['docs', 'src', 'README.md']);
+  const src = treeChildren(layout.root).find((e) => e.path === 'src')!.dir!;
+  assert.deepEqual(treeChildren(src).map((e) => e.path), ['src/core', 'src/main.ts']);
+  const core = treeChildren(src)[0].dir!;
+  const entries = treeChildren(core);
+  assert.deepEqual(entries.map((e) => e.path), ['src/core/a.ts', 'src/core/b.ts', 'src/core/gen.json']);
+  assert.equal(entries[2].stub, true);
+  assert.ok(entries.every((e) => e.dir === null && e.layoutDepth === core.depth + 1));
 });
 
 test('the crumbs lead from the project to the rendering root', () => {
