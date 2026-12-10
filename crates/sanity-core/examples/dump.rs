@@ -124,10 +124,10 @@ fn main() {
             // the file itself is never fetched, so it is not copied.
             if let Some(sanity_core::media::Media::Document { .. }) = info.media {
                 if let Ok(bytes) = std::fs::read(root.join(rel)) {
-                    let pages = sanity_core::pdf::page_count(&bytes).unwrap_or(0).min(MAX_PAGES);
+                    let pages = sanity_core::pdf::page_count(rel, &bytes).unwrap_or(0).min(MAX_PAGES);
                     for page in 0..pages {
                         let width = if page == 0 { FIRST_PAGE_WIDTH } else { PAGE_WIDTH };
-                        let Ok((rgba, w, h)) = sanity_core::pdf::render_rgba(&bytes, page, width) else { continue };
+                        let Ok((rgba, w, h)) = sanity_core::pdf::render_rgba(rel, &bytes, page, width) else { continue };
                         let Some(png) = sanity_core::thumb::encode_png_small(&rgba, w, h) else { continue };
                         let name = if page == 0 { format!("{rel}.png") } else { format!("{rel}.p{page}.png") };
                         if std::fs::write(out.join("media").join(name), &png).is_ok() {

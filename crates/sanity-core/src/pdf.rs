@@ -1,4 +1,4 @@
-//! Pages of a PDF as pictures.
+//! Pages of a PDF, or of an office document converted to one, as pictures.
 //!
 //! Through hayro, a PDF rasteriser in pure Rust, so a page comes out the same
 //! on macOS, Windows and Linux, and in the demo's dump, with nothing to ship
@@ -22,19 +22,29 @@ use hayro::{render, RenderCache, RenderSettings};
 pub const MAX_WIDTH: u32 = 2048;
 
 /// How many pages a document has, or None when it cannot be read.
-pub fn page_count(bytes: &[u8]) -> Option<usize> {
-    Pdf::new(bytes.to_vec()).ok().map(|pdf| pdf.pages().len())
+pub fn page_count(rel: &str, bytes: &[u8]) -> Option<usize> {
+    open(rel, bytes).ok().map(|pdf| pdf.pages().len())
+}
+
+fn open(rel: &str, bytes: &[u8]) -> Result<Pdf, String> {
+    let read = if crate::office::is_office(rel) {
+        let converted = crate::office::to_pdf(rel, bytes).ok_or("not an office document that converts")?;
+        Pdf::new(converted)
+    } else {
+        Pdf::new(bytes.to_vec())
+    };
+    read.map_err(|e| format!("not a PDF that can be read: {e:?}"))
 }
 
 /// Page `page`, counting from zero, `width` pixels across on white, as PNG.
-pub fn render_page(bytes: &[u8], page: usize, width: u32) -> Result<Vec<u8>, String> {
-    let (rgba, w, h) = render_rgba(bytes, page, width)?;
+pub fn render_page(rel: &str, bytes: &[u8], page: usize, width: u32) -> Result<Vec<u8>, String> {
+    let (rgba, w, h) = render_rgba(rel, bytes, page, width)?;
     crate::thumb::encode_png(&rgba, w, h).ok_or_else(|| "encoding failed".into())
 }
 
 /// The same page as RGBA pixels, opaque, with its width and height.
-pub fn render_rgba(bytes: &[u8], page: usize, width: u32) -> Result<(Vec<u8>, u32, u32), String> {
-    let pdf = Pdf::new(bytes.to_vec()).map_err(|e| format!("not a PDF that can be read: {e:?}"))?;
+pub fn render_rgba(rel: &str, bytes: &[u8], page: usize, width: u32) -> Result<(Vec<u8>, u32, u32), String> {
+    let pdf = open(rel, bytes)?;
     let pages = pdf.pages();
     let Some(p) = pages.get(page) else {
         return Err(format!("page {page} of {}", pages.len()));
@@ -93,20 +103,20 @@ mod tests {
     #[test]
     fn every_page_renders_at_the_width_asked_for() {
         let pdf = two_pages();
-        assert_eq!(page_count(&pdf), Some(2));
+        assert_eq!(page_count("two.pdf", &pdf), Some(2));
         // The width asked for and each page's own proportion.
-        let first = decoded(&render_page(&pdf, 0, 200).unwrap());
+        let first = decoded(&render_page("two.pdf", &pdf, 0, 200).unwrap());
         assert_eq!(first.dimensions(), (200, 100));
-        let second = decoded(&render_page(&pdf, 1, 200).unwrap());
+        let second = decoded(&render_page("two.pdf", &pdf, 1, 200).unwrap());
         assert_eq!(second.dimensions(), (200, 400));
-        assert!(render_page(&pdf, 2, 200).is_err(), "there is no third page");
+        assert!(render_page("two.pdf", &pdf, 2, 200).is_err(), "there is no third page");
     }
 
     #[test]
     fn a_page_is_drawn_to_its_edges_and_on_white() {
         // Twice the page's own width: the renderer this replaced never scaled
         // up, and drew such a page small in a white margin.
-        let second = decoded(&render_page(&two_pages(), 1, 200).unwrap());
+        let second = decoded(&render_page("two.pdf", &two_pages(), 1, 200).unwrap());
         let px = |x, y| second.get_pixel(x, y).0;
         assert_eq!(px(2, 2), [255, 255, 255, 255], "white paper in the corner");
         // The blue square covers 10 to 90 points of 100, so the middle of the

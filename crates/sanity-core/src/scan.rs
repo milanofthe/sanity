@@ -514,7 +514,11 @@ pub fn estimate(root: &Path, rel: &str) -> Option<Estimate> {
     let byte_len = meta.len();
     let mtime = mtime_of(&full);
     let head = read_head(&full, ESTIMATE_BYTES)?;
-    let media = crate::media::probe(rel, &head);
+    let media = if crate::office::is_office(rel) {
+        Some(crate::media::Media::Document { pages: 0, w: 0, h: 0 })
+    } else {
+        crate::media::probe(rel, &head)
+    };
     if media.is_some() {
         return Some(Estimate { byte_len, mtime, binary: false, media, line_count: 0, line_cols: Vec::new() });
     }

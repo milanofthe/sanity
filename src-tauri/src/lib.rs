@@ -591,7 +591,7 @@ async fn pdf_page(
     }
     let t = std::time::Instant::now();
     let bytes = picture_bytes(&root, &path, version.as_deref())?;
-    let png = sanity_core::pdf::render_page(&bytes, page.unwrap_or(0) as usize, width)?;
+    let png = sanity_core::pdf::render_page(&path, &bytes, page.unwrap_or(0) as usize, width)?;
     if watch_log() {
         eprintln!("pdf_page {path} page {} at {width} px: {:.1} ms", page.unwrap_or(0), t.elapsed().as_secs_f64() * 1000.0);
     }
