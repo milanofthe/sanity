@@ -117,6 +117,8 @@ const MIN_CONTENT_QUERY = 3;
 /** Lines of context kept around a hit the camera flies to. */
 const LINE_CONTEXT = 14;
 
+type CameraKeep = Pick<Camera, 'x' | 'y' | 'zoom' | 'vw' | 'vh' | 'dpr'>;
+
 export interface LaidOutTree {
   root: DirNode;
   hues: Map<string, number>;
@@ -1346,22 +1348,13 @@ export class CanvasApp {
       if (bytes.length === 0) throw new Error('the image came out empty');
       return new Blob([bytes], { type: 'image/png' });
     } finally {
-      // resize() puts the canvas and the camera's viewport back from the
-      // element's own size, which is the one thing that must not be guessed.
-      this.resize();
-      this.cam.x = keep.x;
-      this.cam.y = keep.y;
-      this.cam.zoom = keep.zoom;
-      // Left false so `invalidate` schedules a frame: the loop was cancelled
-      // above, and claiming it is running is how a canvas ends up frozen.
-      this.running = false;
-      this.invalidate();
+      this.giveBack(keep);
     }
   }
 
   /** Rendering a video; see `beginCapture`. */
   private capturing = false;
-  private captureKeep = { x: 0, y: 0, zoom: 1 };
+  private captureKeep: CameraKeep = { x: 0, y: 0, zoom: 1, vw: 1, vh: 1, dpr: 1 };
 
   /**
    * Take the canvas over for a video.
@@ -1380,8 +1373,9 @@ export class CanvasApp {
     return this.canvas;
   }
 
-  private takeOver(scene: Scene, width: number, height: number): { x: number; y: number; zoom: number } {
-    const keep = { x: this.cam.x, y: this.cam.y, zoom: this.cam.zoom };
+  private takeOver(scene: Scene, width: number, height: number): CameraKeep {
+    const { x, y, zoom, vw, vh, dpr } = this.cam;
+    const keep = { x, y, zoom, vw, vh, dpr };
     // The loop that would let a held arrival go is about to stop, and the
     // export waits for the panels to settle.
     scene.holdAppear = false;
@@ -1396,6 +1390,12 @@ export class CanvasApp {
     this.cam.dpr = 1;
     this.cam.stop();
     return keep;
+  }
+
+  private giveBack(keep: CameraKeep): void {
+    this.cam.stop();
+    Object.assign(this.cam, keep);
+    this.resize();
   }
 
   /**
@@ -1473,13 +1473,7 @@ export class CanvasApp {
     this.capturing = false;
     this.scene?.setCaption(null);
     releaseClock();
-    this.resize();
-    this.cam.stop();
-    this.cam.x = this.captureKeep.x;
-    this.cam.y = this.captureKeep.y;
-    this.cam.zoom = this.captureKeep.zoom;
-    this.running = false;
-    this.invalidate();
+    this.giveBack(this.captureKeep);
   }
 
   /** World-space line height, for anything outside that needs the scale. */

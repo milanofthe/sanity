@@ -53,12 +53,19 @@ const render = (region, width, height) =>
   page.evaluate(
     async ([region, width, height]) => {
       const app = window.__sanity.app;
+      // Read as the export gives the canvas back: that redraws the window at
+      // once and rewrites these with the window's numbers.
+      let pxPerLine = null;
+      const giveBack = app.giveBack;
+      app.giveBack = function (keep) {
+        pxPerLine = app.scene.stats.pxPerLine;
+        return giveBack.call(this, keep);
+      };
       const t0 = performance.now();
-      const blob = await app.renderToBlob({ width, height, region });
+      const blob = await app.renderToBlob({ width, height, region }).finally(() => {
+        app.giveBack = giveBack;
+      });
       const ms = Math.round(performance.now() - t0);
-      // Read before anything else is awaited: the loop comes back the moment
-      // the export is done and rewrites these with the window's numbers.
-      const pxPerLine = app.scene.stats.pxPerLine;
       // Decoded here rather than sent over: the point is what is in the
       // pixels, and 8 megabytes of base64 to answer that is absurd.
       const bmp = await createImageBitmap(blob);

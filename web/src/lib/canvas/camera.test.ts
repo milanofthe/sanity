@@ -130,6 +130,17 @@ test('a view that is not fitted keeps its centre and the width of world it shows
   assert.ok(Math.abs((y1 - y0) - (x1 - x0)) < 1e-6);
 });
 
+test('a resize to the same size leaves a fitted view exactly as it is', () => {
+  const cam = camera();
+  const whole: [number, number, number, number] = [0, 0, 20000, 12000];
+  cam.fit(...whole);
+  cam.x += 0.25;
+  cam.zoom *= 1 + 1e-5;
+  const { x, y, zoom } = cam;
+  cam.resize(cam.vw, cam.vh, whole);
+  assert.deepEqual({ x: cam.x, y: cam.y, zoom: cam.zoom }, { x, y, zoom });
+});
+
 test('before there is a layout the viewport changes and the view does not', () => {
   const cam = camera();
   cam.resize(800, 600, null);
