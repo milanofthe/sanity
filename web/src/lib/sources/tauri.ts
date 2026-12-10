@@ -415,6 +415,7 @@ export function openLoaded(app: CanvasApp, keepView = false, filling = false): v
     .filter((e) => e.media && e.media.kind === 'image')
     .map((e) => ({ path: e.path, version: e.media?.version }));
   if (pictures.length > 0) void loadThumbs(pictures, () => app.invalidate());
+  const documents = new Set(entries.filter((e) => e.media?.kind === 'document').map((e) => e.path));
   app.open(
     {
       entries,
@@ -441,7 +442,7 @@ export function openLoaded(app: CanvasApp, keepView = false, filling = false): v
           if (held) return Promise.resolve(held);
         }
         return (
-          path.toLowerCase().endsWith('.pdf')
+          documents.has(path)
             ? invoke<ArrayBuffer>('pdf_page', { path, width: level, version })
             : invoke<ArrayBuffer>('file_bytes', { path, version })
         ).catch(() => null);

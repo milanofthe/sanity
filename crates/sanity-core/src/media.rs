@@ -88,7 +88,7 @@ pub fn probe(rel: &str, bytes: &[u8]) -> Option<Media> {
         "pdf" => pdf(bytes),
         // An icon file holds several sizes; the first entry's is enough.
         "ico" => ico(bytes),
-        _ => None,
+        _ => pdf(&crate::office::to_pdf(rel, bytes)?),
     }
 }
 

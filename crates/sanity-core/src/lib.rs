@@ -9,6 +9,7 @@ pub mod history;
 pub mod lang;
 pub mod media;
 pub mod notebook;
+pub mod office;
 pub mod pdf;
 pub mod process;
 pub mod scan;
