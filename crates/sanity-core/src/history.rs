@@ -12,8 +12,9 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use serde::Serialize;
 use crate::process;
+
+use serde::Serialize;
 
 /// One commit, as the ticker shows it.
 #[derive(Debug, Clone, Serialize)]
