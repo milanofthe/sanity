@@ -21,6 +21,7 @@ import {
   type VideoCodec,
 } from 'mediabunny';
 import type { CanvasApp } from '$lib/canvas/app';
+import type { Commit } from '$lib/state/history.svelte';
 
 /** Frame sizes offered, 16:9. The project is fitted inside with the margin the
  *  fit always leaves, whatever its own shape. */
@@ -166,6 +167,13 @@ export interface ReplaySource {
   caption(index: number): { meta: string; subject: string };
 }
 
+/** The commit line of `commit`: the date and the short id, and the subject. */
+export function commitLine(commit: Commit | undefined): { meta: string; subject: string } {
+  if (!commit) return { meta: '', subject: 'working tree' };
+  const day = new Date(commit.time * 1000).toISOString().slice(0, 10);
+  return { meta: `${day}  ${commit.sha.slice(0, 7)}`, subject: commit.subject };
+}
+
 /** Where the MP4 goes, as the muxer writes it. */
 export interface VideoSink {
   writable: WritableStream<StreamTargetChunk>;
@@ -194,8 +202,7 @@ export async function renderReplay(
   const fps = opts.fps ?? VIDEO_FPS;
   const [width, height] = VIDEO_SIZES[opts.size];
   const dt = 1 / fps;
-  const canvas = app.beginCapture(width, height);
-  const frames = copied(canvas);
+  const frames = copied(width, height);
   let keep = false;
   let output: Output | null = null;
   try {
@@ -212,16 +219,44 @@ export async function renderReplay(
     });
     output.addVideoTrack(video, { frameRate: fps, maximumPacketCount: plan.frames });
     await output.start();
+    await playReplay(app, plan, source, width, height, fps, async (canvas, frame) => {
+      if (opts.signal?.aborted) throw new DOMException('cancelled', 'AbortError');
+      frames.copy(canvas);
+      await video.add(frame * dt, dt);
+      opts.onProgress?.(frame + 1, plan.frames);
+    });
+    await output.finalize();
+    keep = true;
+  } catch (e) {
+    // The encoder stopped and nothing more written: half a video is not one.
+    await output?.cancel().catch(() => {});
+    if (!(e instanceof DOMException && e.name === 'AbortError')) {
+      await sink.close(false);
+      throw e;
+    }
+  }
+  return sink.close(keep);
+}
 
-    let frame = 0;
+/** Play `plan` from `source` on the canvas, taken over at `width` by `height`
+ *  and drawn at `fps`, handing each frame to `frame` as it is drawn. */
+export async function playReplay(
+  app: CanvasApp,
+  plan: ReplayPlan,
+  source: ReplaySource,
+  width: number,
+  height: number,
+  fps: number,
+  frame: (canvas: HTMLCanvasElement, index: number) => Promise<void>,
+): Promise<void> {
+  const dt = 1 / fps;
+  const canvas = app.beginCapture(width, height);
+  try {
+    let index = 0;
     const shoot = async (count: number) => {
       for (let i = 0; i < count; i++) {
-        if (opts.signal?.aborted) throw new DOMException('cancelled', 'AbortError');
         await app.captureFrame(dt);
-        frames.copy();
-        await video.add(frame * dt, dt);
-        frame++;
-        opts.onProgress?.(frame, plan.frames);
+        await frame(canvas, index++);
       }
     };
 
@@ -242,20 +277,9 @@ export async function renderReplay(
       await shoot(plan.stepFrames);
     }
     await shoot(plan.outroFrames);
-
-    await output.finalize();
-    keep = true;
-  } catch (e) {
-    // The encoder stopped and nothing more written: half a video is not one.
-    await output?.cancel().catch(() => {});
-    if (!(e instanceof DOMException && e.name === 'AbortError')) {
-      await sink.close(false);
-      throw e;
-    }
   } finally {
     app.endCapture();
   }
-  return sink.close(keep);
 }
 
 /**
@@ -270,13 +294,16 @@ export async function renderReplay(
  * up, and it is what `videoCodec` tries the encoders on as well. The copy is
  * about two milliseconds a frame at 4K.
  */
-function copied(canvas: HTMLCanvasElement): { canvas: HTMLCanvasElement; copy(): void } {
+function copied(
+  width: number,
+  height: number,
+): { canvas: HTMLCanvasElement; copy(from: HTMLCanvasElement): void } {
   const flat = document.createElement('canvas');
-  flat.width = canvas.width;
-  flat.height = canvas.height;
+  flat.width = width;
+  flat.height = height;
   const g = flat.getContext('2d');
   if (!g) throw new Error('no 2D canvas to encode from');
-  return { canvas: flat, copy: () => g.drawImage(canvas, 0, 0) };
+  return { canvas: flat, copy: (from) => g.drawImage(from, 0, 0) };
 }
 
 /** How long the camera takes to fit a step's layout, in the video's time. */
