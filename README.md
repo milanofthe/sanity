@@ -15,7 +15,7 @@ history the same way, one commit at a time.
 Try it in the browser with a few public repositories, no install:
 [sanity.milanrother.com](https://sanity.milanrother.com/)
 
-![the whole project at once, directories named](assets/screenshot-project.webp)
+![edits landing in a project, each file flashing and its changed lines marked](assets/anim-changes.webp)
 
 ## Install
 
@@ -55,6 +55,8 @@ Or open a folder from the Project menu.
   their pages, and whether each step through the history fits the whole
   project. The Theme menu has eight themes.
 
+![from the whole project down to readable code and back](assets/anim-zoom.webp)
+
 ## Watching changes
 
 The folder is watched while it is open. When a file is saved, its panel
@@ -92,7 +94,7 @@ project again. The working tree is never touched; the contents come out of
 git's object store, and the watcher keeps running in the background, so
 returning to the present shows the folder as it is.
 
-![stepping through the history, a commit's four files changing](assets/screenshot-history.webp)
+![the history replayed, five commits of one day](assets/anim-history.webp)
 
 ## What it shows
 
@@ -107,6 +109,8 @@ returning to the present shows the folder as it is.
 
 It draws only when something changes, so it uses no CPU while idle, and it
 stays usable up to around 100,000 files.
+
+![the whole project at once, directories named](assets/screenshot-project.webp)
 
 ![figures and the first page of a PDF](assets/screenshot-pictures.webp)
 
@@ -164,7 +168,7 @@ npm run dev            # http://localhost:5183
 ```
 
 The pictures in this README are made by `npm run readme-shots`, against the
-dev server.
+dev server. The animations need `img2webp` from libwebp.
 
 ## Checks
 

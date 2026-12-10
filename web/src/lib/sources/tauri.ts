@@ -18,7 +18,7 @@ import { project, type FileGroup } from '$lib/state/project.svelte';
 import { history, type Commit } from '$lib/state/history.svelte';
 import { ui } from '$lib/state/ui.svelte';
 import type { StreamTargetChunk } from 'mediabunny';
-import type { ReplaySource, VideoSink } from '$lib/video';
+import { commitLine, type ReplaySource, type VideoSink } from '$lib/video';
 import { mediaKey, parseMediaKey } from '$lib/canvas/mediakey';
 import { unpack } from './payload.ts';
 import { THUMB_MAX, unpackThumbs } from './thumbs.ts';
@@ -885,17 +885,12 @@ async function stepTo(app: CanvasApp, index: number, fit = true): Promise<void> 
 export function historyReplay(app: CanvasApp): ReplaySource & { release(): void } {
   const was = history.target;
   stepping = true;
-  const day = (t: number) => new Date(t * 1000).toISOString().slice(0, 10);
   return {
     async go(index) {
       history.target = index;
       await stepTo(app, index, false);
     },
-    caption(index) {
-      const c = history.commits[index];
-      if (!c) return { meta: '', subject: 'working tree' };
-      return { meta: `${day(c.time)}  ${c.sha.slice(0, 7)}`, subject: c.subject };
-    },
+    caption: (index) => commitLine(history.commits[index]),
     release() {
       stepping = false;
       historyGo(app, was);
