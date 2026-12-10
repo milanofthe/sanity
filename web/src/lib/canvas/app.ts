@@ -1451,8 +1451,8 @@ export class CanvasApp {
   /** Play out what is moving, off the record: frames drawn at the video's
    *  pace until nothing is, ten seconds of it at most. */
   async captureSettle(): Promise<void> {
-    for (let i = 0; i < 600 && this.settling(); i++) await this.captureFrame(1 / 60);
     await this.captureFrame(0);
+    for (let i = 0; i < 600 && this.settling(); i++) await this.captureFrame(1 / 60);
   }
 
   /** Show what the canvas holds as at rest, nothing marked as changed; see
