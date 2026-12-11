@@ -1,10 +1,3 @@
-// Shared browser setup for the check scripts.
-//
-// Every check needs the same three things: a Chromium that can run WebGL2 on
-// this machine, a page pointed at the dev server, and a wait until the canvas
-// has something on it. That preamble was copied into eight scripts, so a fix
-// to any of it reached one of them.
-
 import { chromium, webkit } from 'playwright';
 import { existsSync, readdirSync } from 'node:fs';
 import { decodePng } from './png.mjs';
@@ -12,15 +5,11 @@ import { decodePng } from './png.mjs';
 export const base = process.env.SANITY_URL ?? 'http://localhost:5183';
 export const src = process.env.SANITY_SRC ?? 'fixture=fixture';
 
-/** Where Playwright keeps its browsers, and what the Chromium inside one is
- *  called. Both differ per platform, and the build names have changed with
- *  Playwright's versions, so each is a list and the first that exists wins. */
 const CACHE_ROOT = {
   darwin: `${process.env.HOME}/Library/Caches/ms-playwright`,
   linux: `${process.env.XDG_CACHE_HOME ?? `${process.env.HOME}/.cache`}/ms-playwright`,
 };
-/** ANGLE's backend for each platform; see `launch`. */
-const ANGLE = { darwin: 'metal', linux: 'gl' };
+const NATIVE_ANGLE_BACKEND = { darwin: 'metal', linux: 'gl' };
 const CHROME_IN_BUILD = {
   darwin: [
     'chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',
@@ -29,15 +18,6 @@ const CHROME_IN_BUILD = {
   linux: ['chrome-linux64/chrome', 'chrome-linux/chrome'],
 };
 
-/**
- * Playwright's bundled Chromium, newest first.
- *
- * Resolved by hand rather than left to Playwright because the checks run
- * through `npm exec` from the repo root, where Playwright's own lookup does
- * not find the cache. Undefined falls back to its default, which is right when
- * the browser was installed some other way, and is also what a platform with
- * no entry above gets.
- */
 export function chromiumPath() {
   if (process.env.SANITY_CHROME) return process.env.SANITY_CHROME;
   const cacheRoot = CACHE_ROOT[process.platform];
@@ -53,39 +33,20 @@ export function chromiumPath() {
   return undefined;
 }
 
-/**
- * A browser with a GPU backend that supports WebGL2.
- *
- * `args` are appended: the screenshot scripts want rasterisation flags that
- * the checks do not. `SANITY_HEADED=1` runs it in a real window, which is the
- * only way to get numbers off the actual GPU, because headless falls back to
- * SwiftShader and measures the CPU instead.
- */
 export async function launch({ args = [], headless } = {}) {
   const head = headless ?? process.env.SANITY_HEADED !== '1';
-  // `SANITY_ENGINE=webkit` runs a check on the engine the desktop app
-  // actually ships: Tauri draws into WKWebView on macOS and WebKitGTK on
-  // Linux, while every check here defaults to Chromium. The two differ on things that matter, decode
-  // being the clearest: a picture resized while decoding costs two to four
-  // times as much in WebKit, and that is the app's number, not Chromium's.
+  // The engine of the desktop app: https://v2.tauri.app/reference/webview-versions/
   if (process.env.SANITY_ENGINE === 'webkit') return webkit.launch({ headless: head });
   return chromium.launch({
     executablePath: chromiumPath(),
     headless: head,
-    // ANGLE over the platform's own graphics API: Metal on macOS, and on
-    // Linux OpenGL, where `metal` is not a backend at all and asking for it
-    // drops the tab to SwiftShader, which measures the CPU.
-    args: ['--use-gl=angle', `--use-angle=${ANGLE[process.platform] ?? 'default'}`, ...args],
+    args: ['--use-gl=angle', `--use-angle=${NATIVE_ANGLE_BACKEND[process.platform] ?? 'default'}`, ...args],
   });
 }
 
-/**
- * Open the app and wait until the status bar says it has finished indexing.
- *
- * The timeout is generous because a large fixture takes tens of seconds to
- * decode and lay out, and a check that gives up early reports a failure that
- * is only impatience.
- */
+const INDEXING_TIMEOUT_MS = 180000;
+const DEMO_TIMEOUT_MS = 60000;
+
 export async function openApp({
   width = 900,
   height = 600,
@@ -111,7 +72,7 @@ export async function loadApp(page, source = src) {
       return t.length > 0 && !t.includes('indexing');
     },
     null,
-    { timeout: 180000 },
+    { timeout: INDEXING_TIMEOUT_MS },
   );
 }
 
@@ -124,7 +85,7 @@ export async function openDemo(page, repo) {
         return t.includes('files') && !t.includes('indexing');
       },
       null,
-      { timeout: 60000 },
+      { timeout: DEMO_TIMEOUT_MS },
     )
     .then(() => true)
     .catch(() => false);
@@ -160,8 +121,6 @@ function pageHelpers() {
     },
     async step(seconds) {
       const app = window.__sanity.app;
-      // Every step drawn: a panel's animation advances as it is drawn. Each
-      // yields, as a frame does, so what the workers rasterise lands.
       const dt = 1 / 60;
       for (let t = 0; t < seconds - 1e-9; t += dt) {
         app.scene.advance(dt);
@@ -189,8 +148,6 @@ export async function withPageHelpers(page) {
   await page.evaluate(pageHelpers);
 }
 
-/** Share of the panel that is not its own background, which is what "the
- *  content is drawn" means at a zoom where a line is under two pixels. */
 export async function ink(page, clip) {
   const png = decodePng(await page.screenshot({ type: 'png', clip }));
   const counts = new Map();
@@ -210,46 +167,16 @@ export function camera(page) {
   });
 }
 
-/**
- * Wait until no panel is still settling into place.
- *
- * Panels animate in when a scene opens, so a screenshot taken the moment the
- * scan finishes catches a different picture every run. The canvas reports
- * whether anything is still moving; waiting on that is exact where waiting a
- * fixed number of milliseconds is a guess that goes stale the next time a
- * duration changes.
- */
 export async function settled(page, timeout = 30000) {
-  // Whatever the source still has in flight. A fixture fetches its text after
-  // its structure, so the canvas can be at rest with panels that have no
-  // characters in them yet, and a check that compared then would be measuring
-  // the gap rather than the drawing.
   await page.evaluate(() => window.__sanity?.ready?.()).catch(() => {});
   await page
-    // `app.settling()` and not `stats.settling`: the stats are written by the
-    // render loop, so right after a relayout they still describe the previous
-    // scene and would report a canvas at rest that has not drawn a frame yet.
     .waitForFunction(() => window.__sanity?.app?.settling?.() === false, null, { timeout })
     .catch(() => {});
-  // One more frame, so the frame that set it false has been presented.
   await page.evaluate(
     () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))),
   );
 }
 
-/**
- * Find a zoom that puts at least `min` panels on screen, and leave the camera
- * there.
- *
- * A fixed zoom is not a stable target: panels grew when wrapping landed, so
- * the zoom that used to show thirty of them ended up inside the interior of
- * one, and a check looking for panel borders found none to look at. Searching
- * instead means the check keeps measuring the thing it is about.
- *
- * Returns the number of panels in view, which the caller should report: a run
- * that found nothing to look at must not pass as a run that found nothing
- * wrong.
- */
 export async function zoomForPanels(page, min = 20, stops = [6, 4.5, 3, 2, 1.4, 1, 0.7]) {
   return page.evaluate(
     async ([min, stops]) => {
@@ -265,20 +192,8 @@ export async function zoomForPanels(page, min = 20, stops = [6, 4.5, 3, 2, 1.4, 
   );
 }
 
-/**
- * Wait for a frame to be on screen before screenshotting it.
- *
- * The canvas is drawn in a continuous requestAnimationFrame loop and its
- * context does not preserve the drawing buffer, so a screenshot can land
- * between the clear and the draw and come back empty. That is not a rendering
- * bug, and it cost an afternoon to establish that once.
- */
 export async function frameOnScreen(page) {
   await page.evaluate(() => {
-    // The renderer draws on demand and parks itself when there is nothing to
-    // draw, so asking for a frame has to ask for one. Without this a check
-    // that pokes the scene and screenshots gets the frame from before it:
-    // sharp-check measured the sharpening as having no effect at all.
     window.__sanity?.app?.invalidate?.();
     return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   });
@@ -305,17 +220,6 @@ export async function streamFrames(page, print = true) {
   return frames;
 }
 
-/** Number of pixels that differ between two PNG screenshots. */
-/**
- * Where the canvas sits in the window, in CSS pixels.
- *
- * Needed by anything that turns a world position into a screenshot position.
- * The camera works in canvas coordinates and a screenshot is of the whole
- * window, so the two differ by the toolbar above the canvas and nothing warns
- * you: a rect built without this lands 34 pixels up, and at the outermost zoom
- * a panel is 14 pixels tall, so the sample window ends up on a different file
- * altogether. Two checks got this wrong before it lived here.
- */
 export async function canvasBox(page) {
   return page.evaluate(() => {
     const b = document.querySelector('canvas').getBoundingClientRect();
@@ -339,10 +243,6 @@ export function meanDifference(a, b) {
 }
 
 export function pixelDiff(A, B, threshold = 20, rect = null) {
-  // `rect` in device pixels, clamped to the image. Without it a check that
-  // means "this panel changed" passes on anything anywhere on screen, and a
-  // relayout moves everything, so the count is large whatever happened to the
-  // panel. With it the count is about the panel it named.
   const x0 = rect ? Math.max(0, Math.floor(rect.x)) : 0;
   const y0 = rect ? Math.max(0, Math.floor(rect.y)) : 0;
   const x1 = rect ? Math.min(A.width, Math.ceil(rect.x + rect.w)) : A.width;
