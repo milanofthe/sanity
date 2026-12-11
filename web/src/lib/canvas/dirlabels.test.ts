@@ -1,5 +1,3 @@
-// Run with: npm test
-
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -36,7 +34,6 @@ test('a directory too small for its name gets none', () => {
 });
 
 test('labels sit in their corner, never overlap and stay inside', () => {
-  // A parent with children tiled inside it, the first one in its corner.
   const dirs = [
     dir('a', 1, 0, 0, 700, 900),
     dir('b', 1, 700, 0, 700, 900),
@@ -46,7 +43,6 @@ test('labels sit in their corner, never overlap and stay inside', () => {
     dir('b/w', 2, 702, 4, 690, 880),
   ];
   const p = placeLabels(dirs, OPTS);
-  // a/x and b/w are in their parents' corners.
   assert.deepEqual(p.labels.map((l) => l.path), ['a', 'b', 'a/y', 'a/z']);
   for (let i = 0; i < p.labels.length; i++) {
     const l = p.labels[i];
@@ -56,13 +52,10 @@ test('labels sit in their corner, never overlap and stay inside', () => {
     assert.ok(l.plate.x + l.plate.w <= d.x + d.w && l.plate.y + l.plate.h <= d.y + d.h, `${l.path} inside`);
     for (let j = 0; j < i; j++) assert.ok(apart(l.plate, p.labels[j].plate), `${l.path} on ${p.labels[j].path}`);
   }
-  // The child in its parent's corner is left out rather than moved away
-  // from its own.
   assert.ok(!p.labels.some((l) => l.path === 'a/x'));
 });
 
 test('the directories the view is inside of become the breadcrumb', () => {
-  // Zoomed into a/x: both reach past the top left of the screen.
   const dirs = [
     dir('a', 1, -3000, -2000, 6000, 5000),
     dir('a/x', 2, -1000, -500, 3000, 2000),
@@ -72,14 +65,12 @@ test('the directories the view is inside of become the breadcrumb', () => {
   assert.deepEqual(p.crumb?.crumbs.map((c) => c.path), ['a', 'a/x']);
   assert.deepEqual(p.labels.map((l) => l.path), ['a/x/k']);
   for (const l of p.labels) assert.ok(apart(l.plate, p.crumb!.plate));
-  // And a click on a crumb lands on its directory.
   const c = p.crumb!.crumbs[1].box;
   assert.equal(labelAt(p, c.x + 1, c.y + c.h / 2), 'a/x');
   assert.equal(labelAt(p, 1300, 850), null);
 });
 
 test('a directory whose corner is off screen keeps its label in view', () => {
-  // Not holding the centre, so not in the breadcrumb.
   const dirs = [dir('side', 1, -500, -200, 900, 1000)];
   const p = placeLabels(dirs, OPTS);
   assert.equal(p.crumb, null);

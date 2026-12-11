@@ -1,9 +1,3 @@
-// Run with: npm test
-//
-// The transform ends in the right place whatever it does on the way, so a
-// wrong version looks plausible. These assert the two ends and the shape in
-// between.
-
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -31,8 +25,6 @@ test('a slide starts at the old rect', () => {
   const anim = slideFrom(was, target);
 
   const drawn = drawnCentredOn(target, anim, was);
-  // Area matched, since a uniform scale cannot match both sides of a rect
-  // whose aspect ratio also changed.
   assert.ok(
     close(drawn.w * drawn.h, was.w * was.h, 1e-3),
     `area ${drawn.w * drawn.h} should start at ${was.w * was.h}`,
@@ -59,7 +51,6 @@ test('a settle keeps the panel centred while it grows', () => {
   assert.ok(start.w < target.w, 'it has to start smaller');
   assert.ok(close(start.w, target.w * timing.appearScale));
 
-  // And it is invisible at the start, or it would pop rather than settle.
   assert.equal(transformFor(target, anim).alpha, 0);
 });
 
@@ -85,15 +76,12 @@ test('nothing moves backwards or overshoots', () => {
     const drawn = applyTo(transformFor(target, at), target);
     assert.ok(drawn.x >= lastX - 1e-6, `x went backwards at ${i}`);
     lastX = drawn.x;
-    // Between the two rects, never past either.
     assert.ok(drawn.x >= was.x - 1e-6 && drawn.x <= target.x + 1e-6);
     assert.ok(drawn.w <= was.w + 1e-6 && drawn.w >= target.w - 1e-6);
   }
 });
 
 test('an extreme size change is clamped rather than exploding', () => {
-  // A one line file becoming a ten thousand line one. Without the clamp the
-  // panel would start a hundred times too big and wipe the screen.
   const was: Rect = { x: 0, y: 0, w: 10000, h: 10000 };
   const target: Rect = { x: 0, y: 0, w: 10, h: 10 };
   const anim = slideFrom(was, target);
@@ -120,8 +108,6 @@ test('easing is monotonic and hits both ends', () => {
 });
 
 test('an unmoved panel is recognised so it can animate not at all', () => {
-  // The common case, and it has to cost nothing: the median small edit moves
-  // no panel at all.
   const r: Rect = { x: 1, y: 2, w: 3, h: 4 };
   assert.ok(same(r, { ...r }));
   assert.ok(!same(r, { ...r, x: 1.5 }));
@@ -139,11 +125,9 @@ test('a panel fading out starts where it is and ends invisible, about its centre
   const end = transformFor(r, a);
   assert.ok(end.alpha < 1e-9, `alpha ${end.alpha}`);
   const drawn = applyTo(end, r);
-  // Shrunk, with its centre where it was.
   assert.ok(drawn.w < r.w);
   assert.ok(Math.abs(drawn.x + drawn.w / 2 - (r.x + r.w / 2)) < 1e-9);
   assert.ok(Math.abs(drawn.y + drawn.h / 2 - (r.y + r.h / 2)) < 1e-9);
-  // Most of the fade early, out of the way of what slides in.
   a.t = a.dur / 3;
   assert.ok(transformFor(r, a).alpha < 0.5);
 });

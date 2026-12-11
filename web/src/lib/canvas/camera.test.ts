@@ -1,10 +1,7 @@
-// Run with: npm test
-
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Camera, strayFromLine } from './camera.ts';
 
-/** Fly and sample where a world point is on screen at each step. */
 function track(cam: Camera, to: { x: number; y: number; zoom: number }, point: [number, number]) {
   const t0 = performance.now();
   cam.flyTo(to.x, to.y, to.zoom, 1);
@@ -33,7 +30,6 @@ test('zooming in on a point off to one side moves it in a straight line', () => 
   const b = path[path.length - 1];
   const worst = strayFromLine(path);
   assert.ok(worst < 1e-6, `strays ${worst} px from the straight line`);
-  // And it gets there without passing it.
   const d = path.map((p) => Math.hypot(p[0] - b[0], p[1] - b[1]));
   for (let i = 1; i < d.length; i++) assert.ok(d[i] <= d[i - 1] + 1e-9, `step ${i} moved away`);
 });
@@ -52,8 +48,6 @@ test('a flight ends exactly on its target', () => {
 test('a flight at the same zoom is a pan', () => {
   const cam = camera();
   const path = track(cam, { x: 3000, y: 500, zoom: 0.05 }, [0, 0]);
-  // Every point moves by the same amount: the one at the centre travels a
-  // straight line to where the pan leaves it.
   const [a, b] = [path[0], path[path.length - 1]];
   for (const p of path) {
     const cross = (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
@@ -64,10 +58,6 @@ test('a flight at the same zoom is a pan', () => {
 });
 
 test('a pan by whole pixels leaves what the grid rounds untouched', () => {
-  // The shaders round `world * scale + rest` and add the whole pixels after,
-  // so a drag, which moves by whole pixels, has to change only those. If the
-  // rest moved, float error would decide which side of a half pixel a row of
-  // text lands on, differently every frame.
   const cam = camera();
   cam.dpr = 2;
   cam.zoom = 9 / 14;

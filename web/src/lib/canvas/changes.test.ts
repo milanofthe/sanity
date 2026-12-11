@@ -64,6 +64,7 @@ test('a change takes the old lines away before the new content is written', () =
   const { changes, written, run } = scene(a);
   const next = file(10, 25, 30);
   changes.touch('a', next);
+  assert.equal(flashAt(a.since), 1, 'the clock starts when the file is written, not when its content lands');
   assert.equal(a.change?.phase, 'remove');
   assert.deepEqual(a.change?.removedRows, [1]);
   assert.deepEqual(a.change?.addedRows, [1]);
@@ -147,4 +148,49 @@ test('forgetting the changes finishes them and leaves nothing marked', () => {
   assert.equal(changes.changing, false);
   assert.equal(changes.changedCount(), 0);
   assert.deepEqual(invalidated, ['a']);
+});
+
+test('the new lines arrive only once their overview is written, which is asked for once', () => {
+  const a = panel('a', file(10, 20, 30));
+  const files = new Map([['a', a]]);
+  const written: FileData[] = [];
+  const changes = new Changes<Panel>(files, {
+    write: (f, data) => {
+      written.push(data);
+      f.writing = { data };
+    },
+    invalidate: () => {},
+  });
+  const next = file(10, 25, 30);
+  changes.touch('a', next);
+  for (let t = 0; t < 2 * timing.changeOut; t += 1 / 60) changes.advance(1 / 60);
+  assert.equal(a.change?.phase, 'remove');
+  assert.deepEqual(written, [next]);
+  a.data = next;
+  a.writing = null;
+  changes.advance(1 / 60);
+  assert.equal(a.change?.phase, 'add');
+});
+
+test('a fading mark is not a change in progress, so nothing waits on it', () => {
+  const a = panel('a', file(10, 20, 30));
+  const { changes, run } = scene(a);
+  changes.touch('a', file(10, 25, 30));
+  run(timing.changeOut + timing.changeIn + 0.1);
+  assert.ok(recent(a.since));
+  assert.equal(changes.advance(1 / 60).ticking, true);
+  assert.equal(changes.changing, false);
+});
+
+test('marks whose window has passed are cleared, however the clock was set', () => {
+  const a = panel('a', file(10, 20, 30));
+  const { changes } = scene(a);
+  a.data.lineState.fill(LineState.Added);
+  a.state = LineState.Added;
+  a.since = timing.markHold + 5;
+  changes.active.add(a);
+  changes.advance(1 / 60);
+  assert.ok(a.data.lineState.every((s) => s === LineState.Unchanged));
+  assert.equal(a.state, LineState.Unchanged);
+  assert.equal(changes.active.size, 0);
 });

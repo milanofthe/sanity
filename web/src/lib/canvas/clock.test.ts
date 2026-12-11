@@ -1,5 +1,3 @@
-// Run with: npm test
-
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { advanceClock, clock, holdClock, releaseClock } from './clock.ts';
@@ -20,7 +18,6 @@ test('releasing a clock that ran ahead does not go back in time', () => {
   const last = clock.now();
   releaseClock();
   assert.ok(clock.now() >= last, `${clock.now()} is before ${last}`);
-  // And it runs on from there at the wall's pace.
   const a = clock.now();
   const b = clock.now();
   assert.ok(b >= a);

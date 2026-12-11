@@ -1,11 +1,8 @@
-// Run with: npm test
-
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { SpatialGrid } from './spatial.ts';
 import type { Rect } from './layout/treemap.ts';
 
-/** A treemap-like tiling: a grid of rectangles of uneven size, no gaps. */
 function tiling(n: number, seed = 1): Rect[] {
   let s = seed;
   const rand = () => ((s = (s * 16807) % 2147483647) / 2147483647);
@@ -27,8 +24,6 @@ function tiling(n: number, seed = 1): Rect[] {
 const overlaps = (b: Rect, x0: number, y0: number, x1: number, y1: number) =>
   !(b.x > x1 || b.y > y1 || b.x + b.w < x0 || b.y + b.h < y0);
 
-// What culling depends on: nothing on screen may be missing from the answer.
-// The grid may report extra candidates, never fewer.
 test('every box that overlaps the query is reported, and once', () => {
   const boxes = tiling(5000);
   const grid = new SpatialGrid(boxes);
@@ -62,4 +57,16 @@ test('a view outside the layout is answered with nothing', () => {
 test('an empty layout answers every query with nothing', () => {
   const grid = new SpatialGrid([]);
   assert.equal(grid.near(0, 0, 100, 100, []).length, 0);
+});
+
+test('a box over several cells is reported once, also where the query count wraps', () => {
+  const boxes = tiling(5000);
+  const grid = new SpatialGrid(boxes);
+  (grid as unknown as { query: number }).query = 0xffffffff - 2;
+  const out: number[] = [];
+  for (let n = 0; n < 4; n++) {
+    grid.near(-50, -50, 5000, 99999, out);
+    assert.equal(new Set(out).size, out.length, `reported twice on query ${n}`);
+    assert.equal(out.length, boxes.length, `missing boxes on query ${n}`);
+  }
 });
