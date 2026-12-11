@@ -151,13 +151,13 @@ export const columns = {
 } as const;
 
 /**
- * Share of a file's lines that its preferred column width holds unwrapped, the
- * width its panel is sized for. The maximum is set by a single outlier: on
+ * Percentile of the non-blank line widths that a panel is sized for, the same
+ * as `PANEL_WIDTH_PERCENTILE` in crates/sanity-core/src/constants.rs, which
+ * sizes the panels of real files. The maximum is set by a single outlier: on
  * generated repositories the widest line ran three times the median, so two
- * thirds of a panel sized to it was blank. `width_percentile` in
- * src-tauri/src/lib.rs uses the same share for real files.
+ * thirds of a panel sized to it was blank.
  */
-export const PANEL_WIDTH_SHARE = 0.9;
+export const PANEL_WIDTH_PERCENTILE = 0.9;
 
 /**
  * Bounds of the canvas proportion, width over height, which otherwise follows

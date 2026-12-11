@@ -1,6 +1,6 @@
 import { Kind, LineState, encodeFile, packSpan, type FileData } from './wire.ts';
 import type { FileEntry } from '$lib/canvas/layout/tree';
-import { PANEL_WIDTH_SHARE } from '../../metrics.ts';
+import { PANEL_WIDTH_PERCENTILE } from '../../metrics.ts';
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -38,7 +38,7 @@ export interface SynthOptions {
   changedFraction?: number;
 }
 
-export function widthPercentile(lineCols: ArrayLike<number>, p = PANEL_WIDTH_SHARE): number {
+export function widthPercentile(lineCols: ArrayLike<number>, p = PANEL_WIDTH_PERCENTILE): number {
   const n = lineCols.length;
   if (n === 0) return 1;
   const sorted = Array.from(lineCols as ArrayLike<number>).sort((a, b) => a - b);
