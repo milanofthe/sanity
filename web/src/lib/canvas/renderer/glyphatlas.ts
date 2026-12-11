@@ -5,7 +5,7 @@ import { textureBytes } from './gl.ts';
 const ASCII_FIRST = 32;
 const ASCII_LAST = 126;
 const GRID_COLS = 16;
-const CELL_PAD = 2;
+export const CELL_PAD = 2;
 
 // Why cells are handed out on first use, and the bound: https://github.com/milanofthe/sanity/issues/85
 const TEX_ROOM = 8192;
