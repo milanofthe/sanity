@@ -104,6 +104,10 @@ for (const source of SOURCES) {
   const browser = await launch();
   const page = await browser.newPage({ viewport: { width: 1200, height: 800 }, deviceScaleFactor: 1 });
   page.on('pageerror', (e) => console.log(`[error] ${e.message}`));
+  const glErrors = [];
+  page.on('console', (m) => {
+    if (/WebGL|GL_INVALID/.test(m.text())) glErrors.push(m.text());
+  });
   await page.addInitScript(countResources);
   await page.goto(`${base}/?${source}`, { waitUntil: 'load' });
   await page.waitForFunction(() => (document.querySelector('footer')?.textContent ?? '').includes('files'), null, { timeout: 180000 });
@@ -128,6 +132,12 @@ for (const source of SOURCES) {
   }
   await browser.close();
 
+  if (glErrors.length > 0) {
+    console.log(`FAIL  ${source}: ${glErrors.length} WebGL errors, the first: ${glErrors[0]}`);
+    failures++;
+  } else {
+    console.log(`ok    ${source}: no WebGL errors`);
+  }
   const kept = Object.entries(last.replaced).filter(([, n]) => n > 0);
   if (kept.length > 0) {
     console.log(`FAIL  ${source}: the ${OPENS - 1} replaced scenes still hold ${line(Object.fromEntries(kept))}`);

@@ -4,6 +4,7 @@ import {
 import { clock } from '../clock.ts';
 import { decodeHere, ImageDecoder, isVector, rasteriseSvg, type Pixels } from './imagedecode.ts';
 import { textureBytes } from './gl.ts';
+import { drawPremultiplied } from './premultiply.ts';
 
 const MIN_BUDGET_BYTES = 64 * 1024 * 1024;
 
@@ -51,6 +52,10 @@ const MAX_SOURCE = 8192;
 
 const TRANSLUCENT_SHARE = 0.5;
 
+function mostlyTransparent(px: Pixels): boolean {
+  return px.transparentShare > TRANSLUCENT_SHARE;
+}
+
 function translucent(bitmap: ImageBitmap): boolean {
   try {
     const probe =
@@ -61,12 +66,7 @@ function translucent(bitmap: ImageBitmap): boolean {
       | CanvasRenderingContext2D
       | null;
     if (!ctx) return false;
-    ctx.clearRect(0, 0, 16, 16);
-    ctx.drawImage(bitmap, 0, 0, 16, 16);
-    const { data } = ctx.getImageData(0, 0, 16, 16);
-    let clear = 0;
-    for (let i = 3; i < data.length; i += 4) if (data[i] < 128) clear++;
-    return clear / 256 > TRANSLUCENT_SHARE;
+    return mostlyTransparent(drawPremultiplied(ctx, bitmap, 16, 16));
   } catch {
     return false;
   }
@@ -416,7 +416,7 @@ export class MediaTextures {
       if (!px) return;
       const up = performance.now();
       const tex = this.uploadSource(px);
-      if (!this.slots.has(path)) this.probed.set(path, px.transparentShare > TRANSLUCENT_SHARE);
+      if (!this.slots.has(path)) this.probed.set(path, mostlyTransparent(px));
       src = { tex, w: px.w, h: px.h, bytes: textureBytes(px.w, px.h) };
       this.keepSource(path, src);
       const took = performance.now() - up;
