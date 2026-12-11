@@ -1,33 +1,18 @@
-// Asserts that the PNG export is a picture of the project, at the size asked
-// for, and that the canvas survives it.
-//
-// Three things can go wrong here and two of them are silent. The export lends
-// the camera a 4K viewport and stops the render loop, so a restore that misses
-// anything leaves the window showing a corner of itself or frozen. And a
-// drawing buffer past its limit does not throw, it comes back blank, which is
-// why the pixels are counted rather than the bytes.
-//
-// The fourth thing is the interesting one: the image is not an upscale of the
-// window. Level of detail follows from pixels per line, so a 4K frame of the
-// same world rect has more in it than the screen does, and the check reports
-// both numbers.
-
 import { readFileSync, rmSync } from 'node:fs';
 import { decodePng } from './png.mjs';
-import { base, launch, settled, src } from './browser.mjs';
+import { launch, loadApp, settled } from './browser.mjs';
+
+const BOX_W = 3840;
+const BOX_H = 2160;
+const MIN_COLOURS_OF_A_RENDER = 40;
+const MIN_SHARE_NOT_BACKGROUND = 0.2;
+const MIN_DETAIL_GAIN_OVER_SCREEN = 1.5;
+const EXPORT_TIMEOUT_MS = 180000;
 
 const browser = await launch();
 const page = await browser.newPage({ viewport: { width: 1200, height: 800 }, deviceScaleFactor: 1 });
 page.on('pageerror', (e) => console.log(`[error] ${e.message}`));
-await page.goto(`${base}/?${src}`, { waitUntil: 'load' });
-await page.waitForFunction(
-  () => {
-    const t = document.querySelector('footer')?.textContent ?? '';
-    return t.length > 0 && !t.includes('indexing');
-  },
-  null,
-  { timeout: 180000 },
-);
+await loadApp(page);
 await settled(page);
 
 let failures = 0;
@@ -45,20 +30,16 @@ const view = () =>
     pxPerLine: window.__sanity.app.stats.pxPerLine,
   }));
 
-// What the window looks like right now, to compare against.
 const before = await view();
 
-/** Render one and report what came out, without leaving the page. */
 const render = (region, width, height) =>
   page.evaluate(
     async ([region, width, height]) => {
       const app = window.__sanity.app;
-      // Read as the export gives the canvas back: that redraws the window at
-      // once and rewrites these with the window's numbers.
-      let pxPerLine = null;
+      let pxPerLineOfTheExportBeforeGiveBack = null;
       const giveBack = app.giveBack;
       app.giveBack = function (keep) {
-        pxPerLine = app.scene.stats.pxPerLine;
+        pxPerLineOfTheExportBeforeGiveBack = app.scene.stats.pxPerLine;
         return giveBack.call(this, keep);
       };
       const t0 = performance.now();
@@ -66,38 +47,29 @@ const render = (region, width, height) =>
         app.giveBack = giveBack;
       });
       const ms = Math.round(performance.now() - t0);
-      // Decoded here rather than sent over: the point is what is in the
-      // pixels, and 8 megabytes of base64 to answer that is absurd.
       const bmp = await createImageBitmap(blob);
       const c = new OffscreenCanvas(bmp.width, bmp.height);
       const g = c.getContext('2d');
       g.drawImage(bmp, 0, 0);
       const { data } = g.getImageData(0, 0, bmp.width, bmp.height);
-      // Every 97th pixel, which is coprime with the row length, so the sample
-      // walks the whole image rather than one column of it.
+      const PRIME_SAMPLE_STRIDE = 97;
       const seen = new Map();
       let n = 0;
-      for (let i = 0; i < data.length; i += 4 * 97) {
+      for (let i = 0; i < data.length; i += 4 * PRIME_SAMPLE_STRIDE) {
         const key = (data[i] << 16) | (data[i + 1] << 8) | data[i + 2];
         seen.set(key, (seen.get(key) ?? 0) + 1);
         n++;
       }
-      // Measured against the commonest colour rather than against black: an
-      // empty export is not a black image, it is the theme's background, and
-      // that is exactly what a blank one would be full of.
       let top = 0;
-      let ground = 0;
+      let commonestColourAsBackground = 0;
       for (const [key, c] of seen) {
         if (c > top) {
           top = c;
-          ground = key;
+          commonestColourAsBackground = key;
         }
       }
 
-      // Padding, measured: rows and columns at the edge that hold nothing but
-      // the background. The image is supposed to end where the project does,
-      // so the answer is zero on every side.
-      const edge = (px, py, dx, dy, steps) => {
+      const backgroundBandsAtEdge = (px, py, dx, dy, steps) => {
         let bands = 0;
         for (let b = 0; b < steps; b++) {
           let flat = true;
@@ -106,18 +78,19 @@ const render = (region, width, height) =>
             const y = dx === 0 ? py + dy * b : i;
             const o = (y * bmp.width + x) * 4;
             const key = (data[o] << 16) | (data[o + 1] << 8) | data[o + 2];
-            if (key !== ground) flat = false;
+            if (key !== commonestColourAsBackground) flat = false;
           }
           if (!flat) break;
           bands++;
         }
         return bands;
       };
+      const PAD_BANDS_SCANNED = 64;
       const pad = {
-        left: edge(0, 0, 1, 0, 64),
-        right: edge(bmp.width - 1, 0, -1, 0, 64),
-        top: edge(0, 0, 0, 1, 64),
-        bottom: edge(0, bmp.height - 1, 0, -1, 64),
+        left: backgroundBandsAtEdge(0, 0, 1, 0, PAD_BANDS_SCANNED),
+        right: backgroundBandsAtEdge(bmp.width - 1, 0, -1, 0, PAD_BANDS_SCANNED),
+        top: backgroundBandsAtEdge(0, 0, 0, 1, PAD_BANDS_SCANNED),
+        bottom: backgroundBandsAtEdge(0, bmp.height - 1, 0, -1, PAD_BANDS_SCANNED),
       };
       return {
         bytes: blob.size,
@@ -127,48 +100,44 @@ const render = (region, width, height) =>
         drawnFrac: 1 - top / n,
         pad,
         ms,
-        pxPerLine,
+        pxPerLine: pxPerLineOfTheExportBeforeGiveBack,
       };
     },
     [region, width, height],
   );
 
-// What the project's own aspect is, so the image can be held to it.
 const bounds = await page.evaluate(() => {
   const [x0, y0, x1, y1] = window.__sanity.app.layout.bounds;
   return { w: x1 - x0, h: y1 - y0 };
 });
 
-const whole = await render('project', 3840, 2160);
+const whole = await render('project', BOX_W, BOX_H);
 console.log(
   `project  ${whole.width}x${whole.height} · ${(whole.bytes / 1048576).toFixed(1)} MB · ` +
     `${whole.colours} colours · ${(whole.drawnFrac * 100).toFixed(0)}% not background · ` +
     `padding ${whole.pad.left}/${whole.pad.right}/${whole.pad.top}/${whole.pad.bottom} px · ${whole.ms} ms`,
 );
-// Inside the box, on the box on one side, and at the aspect of the thing it
-// frames. A fixed 16:9 frame around a project that is not 16:9 is a border,
-// which is what this replaced.
-if (whole.width > 3840 || whole.height > 2160) {
-  fail(`the image is ${whole.width}x${whole.height}, which is outside the 3840x2160 box`);
+if (whole.width > BOX_W || whole.height > BOX_H) {
+  fail(`the image is ${whole.width}x${whole.height}, which is outside the ${BOX_W}x${BOX_H} box`);
 }
-if (whole.width !== 3840 && whole.height !== 2160) {
+if (whole.width !== BOX_W && whole.height !== BOX_H) {
   fail(`the image is ${whole.width}x${whole.height}, so it fills neither side of the box`);
 }
 const want = bounds.w / bounds.h;
 const got = whole.width / whole.height;
-if (Math.abs(want - got) / want > 0.002) {
+const aspectErrorOfWholePixels = 1 / Math.min(whole.width, whole.height);
+if (Math.abs(want - got) / want > aspectErrorOfWholePixels) {
   fail(`the image is ${got.toFixed(3)} wide for one high where the project is ${want.toFixed(3)}`);
 }
 const padded = Object.entries(whole.pad).filter(([, v]) => v > 0);
 if (padded.length > 0) {
   fail(`the image has background padding: ${padded.map(([k, v]) => `${v} px ${k}`).join(', ')}`);
 }
-if (whole.colours < 40) fail(`only ${whole.colours} colours in the image, so it is not a render`);
-if (whole.drawnFrac < 0.2) {
+if (whole.colours < MIN_COLOURS_OF_A_RENDER) fail(`only ${whole.colours} colours in the image, so it is not a render`);
+if (whole.drawnFrac < MIN_SHARE_NOT_BACKGROUND) {
   fail(`${((1 - whole.drawnFrac) * 100).toFixed(0)}% of the image is one flat colour, so nothing was drawn`);
 }
 
-// The canvas is back the way it was: same size, same camera, and still drawing.
 await settled(page);
 const after = await view();
 const same = (a, b) => Math.abs(a - b) < 1e-6;
@@ -181,7 +150,6 @@ if (String(before.canvas) !== String(after.canvas) || before.dpr !== after.dpr) 
 if (!same(before.pxPerLine, after.pxPerLine)) {
   fail(`the window is drawing at ${after.pxPerLine} px/line, was ${before.pxPerLine}`);
 }
-// Drawing again, which `settled` cannot tell from frozen: force a frame.
 const draws = await page.evaluate(async () => {
   const app = window.__sanity.app;
   const n = app.drawn;
@@ -191,9 +159,7 @@ const draws = await page.evaluate(async () => {
   return app.drawn - n;
 });
 if (draws === 0) fail('the render loop did not come back after the export');
-// The claim the feature rests on: a bigger frame is a different picture, not
-// the same one scaled up.
-if (whole.pxPerLine <= after.pxPerLine * 1.5) {
+if (whole.pxPerLine <= after.pxPerLine * MIN_DETAIL_GAIN_OVER_SCREEN) {
   fail(
     `the image draws at ${whole.pxPerLine.toFixed(2)} px/line against ` +
       `${after.pxPerLine.toFixed(2)} on screen, so it is a screenshot, not a render`,
@@ -205,12 +171,11 @@ console.log(
     `${whole.pxPerLine.toFixed(2)} in the image · ${draws} frame(s) after`,
 );
 
-// And the way a user gets one: the context menu, and a real download.
 await settled(page);
 await page.locator('canvas').click({ button: 'right', position: { x: 600, y: 400 } });
 await page.waitForTimeout(250);
 const [download] = await Promise.all([
-  page.waitForEvent('download', { timeout: 180000 }),
+  page.waitForEvent('download', { timeout: EXPORT_TIMEOUT_MS }),
   page.locator('.item:has-text("Save whole project")').click(),
 ]);
 const to = '/tmp/sanity-image-check.png';
