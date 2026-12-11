@@ -953,6 +953,27 @@ export class Scene {
     gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   }
 
+  dispose(): void {
+    const { gl } = this;
+    this.onChange = null;
+    for (const p of [this.progRect, this.progOverview, this.progImage, this.progSpan, this.progGlyph]) gl.deleteProgram(p);
+    gl.deleteBuffer(this.quad);
+    for (const b of [
+      this.bgRects, this.fgRects, this.spans, this.glyphs, this.labelRects,
+      ...this.overviewByChunk.values(), ...this.labelGlyphs.values(),
+    ]) b.dispose();
+    this.textures.dispose();
+    this.atlas.dispose();
+    this.tiles.dispose();
+    if (this.rest) {
+      gl.deleteTexture(this.rest.tex);
+      gl.deleteFramebuffer(this.rest.fbo);
+      this.rest = null;
+    }
+    this.setCaption(null);
+    this.media?.dispose();
+  }
+
   /**
    * Take a new layout without rebuilding the scene.
    *

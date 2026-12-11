@@ -73,6 +73,7 @@ export class ImageDecoder {
   /** A raster picture's pixels at its own size, or at most `maxSide`. */
   decode(bytes: ArrayBuffer, maxSide: number): Promise<Pixels | 'failed' | 'unsupported'> {
     if (this.unsupported) return Promise.resolve('unsupported');
+    if (this.workers.length === 0) return Promise.resolve('failed');
     return new Promise((resolve) => {
       const id = this.nextId++;
       this.waiting.set(id, resolve);
@@ -82,6 +83,13 @@ export class ImageDecoder {
       // every time, a thumbnail it holds, and a transfer would empty it.
       w.postMessage({ id, bytes, maxSide });
     });
+  }
+
+  dispose(): void {
+    for (const w of this.workers) w.terminate();
+    this.workers = [];
+    for (const done of this.waiting.values()) done('failed');
+    this.waiting.clear();
   }
 }
 

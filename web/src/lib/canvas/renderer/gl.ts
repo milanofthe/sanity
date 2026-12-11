@@ -141,6 +141,10 @@ export class InstanceBuffer {
     gl.bufferData(gl.ARRAY_BUFFER, floats * 4, gl.DYNAMIC_DRAW);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.data, 0, floats);
   }
+
+  dispose(): void {
+    this.gl.deleteBuffer(this.buf);
+  }
 }
 
 /** Declares interleaved instanced float attributes in one call. */
