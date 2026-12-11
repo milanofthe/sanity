@@ -41,7 +41,7 @@ import {
   labelAt, MIN_LABELLED, PLATE_PAD, placeLabels, type Placement, type ScreenDir,
 } from '$lib/canvas/dirlabels';
 import { TILE_GUTTER, TileCache, tileWorld } from './tiles';
-import { sharedPool, type RasterPool } from './rasterpool';
+import { sharedPool, type RasterLevel, type RasterPool } from './rasterpool';
 import {
   createProgram, instanceAttribs, quadAttrib, uniforms, unitQuad,
   InstanceBuffer, type GL,
@@ -119,6 +119,13 @@ export interface SceneFile {
 
 const NO_SLOT: Slot = { classIdx: 0, chunkIdx: 0, layer: 0, texRows: 0, level: BASE_LEVEL, released: true };
 
+interface Arrived {
+  f: SceneFile;
+  w: PendingWrite;
+  slot: Slot;
+  levels: RasterLevel[];
+}
+
 interface PendingWrite {
   data: FileData;
   cols: number;
@@ -177,11 +184,13 @@ export interface FrameStats {
 }
 
 /**
- * Time a frame may spend writing overview detail for panels that just grew
- * large enough on screen to need it. Spent after the frame is drawn, so what
- * is on screen never waits for it; what it writes shows on the next frame.
+ * Time a frame may spend on the main thread writing overviews: uploading what
+ * the workers sent back, handing over the files of a project being opened, and
+ * asking for detail for panels that just grew large enough on screen to need
+ * it, in that order. Detail is asked for after the frame is drawn, so what is
+ * on screen never waits for it; what it writes shows on a later frame.
  */
-const STREAM_BUDGET_MS = 4;
+const UPLOAD_BUDGET_MS = 6;
 
 /**
  * Bytes of overview detail held per device pixel of the canvas.
@@ -1265,18 +1274,53 @@ export class Scene {
       if (!base) this.detailWrites++;
     }
     f.writing = w;
-    const landed = () => {
-      if (--w.left === 0) this.landed(f, w);
-    };
     for (const slot of [w.base, w.detail]) {
       if (!slot) continue;
-      if (this.pool) this.textures.writeAsync(this.pool, slot, data, cols, rows, landed);
-      else {
+      if (this.pool) {
+        this.textures.rasterAsync(this.pool, slot, data, cols, rows, (levels) => {
+          this.arrived.push({ f, w, slot, levels });
+          this.onChange?.();
+        });
+      } else {
         this.textures.write(slot, data, cols, rows);
-        landed();
+        if (--w.left === 0) this.landed(f, w);
       }
     }
   }
+
+  /** A new frame's budget, spent first on what the workers sent back. */
+  startWrites(): void {
+    this.writeLeft = UPLOAD_BUDGET_MS;
+    this.uploadArrived();
+  }
+
+  /** What is left of this frame's budget, for the caller handing over files. */
+  writeBudget(): number {
+    return this.writeLeft;
+  }
+
+  spendWrites(ms: number): void {
+    this.writeLeft -= ms;
+  }
+
+  private uploadArrived(): void {
+    const t0 = performance.now();
+    const q = this.arrived;
+    let i = 0;
+    while (i < q.length && performance.now() - t0 < this.writeLeft) {
+      const a = q[i];
+      const l = a.levels.pop();
+      if (l && !a.slot.released) this.textures.upload(a.slot, l.level, l.w, l.h, l.data);
+      if (l && a.levels.length > 0) continue;
+      i++;
+      if (!a.slot.released && --a.w.left === 0) this.landed(a.f, a.w);
+    }
+    q.splice(0, i);
+    this.writeLeft -= performance.now() - t0;
+  }
+
+  private arrived: Arrived[] = [];
+  private writeLeft = UPLOAD_BUDGET_MS;
 
   private landed(f: SceneFile, w: PendingWrite): void {
     this.settleWrite(w);
@@ -1728,7 +1772,7 @@ export class Scene {
       ticking = true;
       if (clock.now() - this.movedAt >= REST_QUIET_MS) redraw = true;
     }
-    if (this.animating || this.streamPending || this.tilesPending || this.media?.fading()) {
+    if (this.animating || this.streamPending || this.tilesPending || this.arrived.length > 0 || this.media?.fading()) {
       ticking = true;
       redraw = true;
     }
@@ -1737,6 +1781,7 @@ export class Scene {
   }
 
   render(cam: Camera, dt: number): void {
+    this.uploadArrived();
     const t0 = performance.now();
     // The clock eviction order is measured in, and the device ratio the
     // picture resolution is asked for in; both are per frame. Whether the
@@ -1813,6 +1858,7 @@ export class Scene {
     this.stream(this.frameNo);
     this.stats.streamMs = performance.now() - ts;
     this.stats.detailWrites = this.frameWrites;
+    this.writeLeft = UPLOAD_BUDGET_MS;
   }
 
   /**
@@ -3172,8 +3218,8 @@ export class Scene {
     this.streamPending = false;
     if (wanted.size === 0) return;
     // Not while a project is still being opened, whose bases go to the
-    // workers first, nor while the detail handed over last is still out.
-    if (this.rasterBusy() || this.detailWrites > 0) {
+    // workers first.
+    if (this.rasterBusy()) {
       this.streamPending = true;
       return;
     }
@@ -3183,7 +3229,7 @@ export class Scene {
     // detail stopped streaming after fifteen files out of ten thousand.
     const t0 = performance.now();
     while (wanted.size > 0) {
-      if (performance.now() - t0 > STREAM_BUDGET_MS) {
+      if (performance.now() - t0 > this.writeLeft) {
         this.streamPending = true;
         break;
       }
