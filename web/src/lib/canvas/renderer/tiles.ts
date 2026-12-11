@@ -12,6 +12,8 @@
 // rendered by the scene's own drawing pass with a camera of its own, so it is
 // the same picture the live view would have drawn, not an approximation of it.
 
+import { textureBytes } from './gl';
+
 /** Texels along a tile's side, gutter excluded. */
 export const TILE_TEXELS = 512;
 
@@ -126,6 +128,10 @@ export class TileCache {
 
   get size(): number {
     return this.tiles.size;
+  }
+
+  bytes(): number {
+    return this.tiles.size * textureBytes(this.side, this.side);
   }
 
   dispose(): void {

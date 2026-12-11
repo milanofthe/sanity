@@ -1180,7 +1180,6 @@ export class CanvasApp {
       this.uploaded++;
     }
     this.scene.spendWrites(performance.now() - t0);
-    this.scene.finalizeTextures();
   }
 
   private frame = (now: number): void => {
@@ -1240,7 +1239,6 @@ export class CanvasApp {
     if (this.scene && this.layout) {
       this.scene.render(this.cam, dt);
       const s = this.scene.stats;
-      const tex = this.scene.textures.stats();
       const media = this.scene.media?.stats();
       const pictureMs = media ? Math.max(0, media.uploadMs - this.pictureMsWas) : 0;
       this.pictureMsWas = media?.uploadMs ?? 0;
@@ -1253,9 +1251,7 @@ export class CanvasApp {
         quads: s.overviewQuads + s.spanQuads + s.glyphQuads + s.rectQuads,
         cpuMs: performance.now() - t0,
         frameMs: this.frameMs,
-        // Code textures and pictures together: two budgets in one number,
-        // because what matters is what the process holds.
-        vramMb: (tex.bytes + (media?.bytes ?? 0)) / 1048576,
+        vramMb: this.scene.gpuBytes() / 1048576,
         fill: this.fill,
         indexing: this.pending.length ? this.uploaded / this.layout.files.length : 0,
         bands:

@@ -43,7 +43,7 @@ import {
 import { TILE_GUTTER, TileCache, tileWorld } from './tiles';
 import { sharedPool, type RasterLevel, type RasterPool } from './rasterpool';
 import {
-  createProgram, instanceAttribs, quadAttrib, uniforms, unitQuad,
+  createProgram, instanceAttribs, quadAttrib, textureBytes, uniforms, unitQuad,
   InstanceBuffer, type GL,
 } from './gl';
 import {
@@ -1202,7 +1202,6 @@ export class Scene {
       const w = f.writing;
       this.write(f, w?.data ?? f.data, (w?.detail ?? f.detail)?.level ?? null, true);
     }
-    this.textures.finalize();
     this.tiles.invalidateAll();
     this.damageRest();
   }
@@ -1406,6 +1405,14 @@ export class Scene {
 
   private streaming(): boolean {
     return this.streamPending || this.detailWrites > 0;
+  }
+
+  gpuBytes(): number {
+    const r = this.rest;
+    const c = this.caption;
+    return this.textures.stats().bytes + this.tiles.bytes() + this.atlas.bytes()
+      + (r ? textureBytes(r.w, r.h, false) : 0) + (c ? textureBytes(c.w, c.h, false) : 0)
+      + (this.media?.stats().bytes ?? 0);
   }
 
   /** Overviews still out on a worker, other than detail streaming in. */
@@ -1642,10 +1649,6 @@ export class Scene {
     let n = this.toMark.size;
     for (const f of this.files.values()) if (recent(f.since)) n++;
     return n;
-  }
-
-  finalizeTextures(): void {
-    this.textures.finalize();
   }
 
   private pushRect(

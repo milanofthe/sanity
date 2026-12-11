@@ -38,6 +38,7 @@
 // in Node without a bundler to resolve it.
 import { clock } from '../clock.ts';
 import { decodeHere, ImageDecoder, isVector, rasteriseSvg, type Pixels } from './imagedecode.ts';
+import { textureBytes } from './gl.ts';
 
 // Every picture texture holds premultiplied colour. A mip chain and the
 // resampling both average neighbouring texels, and a plot is mostly clear
@@ -228,10 +229,6 @@ function translucent(bitmap: ImageBitmap): boolean {
   } catch {
     return false;
   }
-}
-
-function textureBytes(w: number, h: number): number {
-  return w * h * 4 * 1.34;
 }
 
 /** And down, for a ceiling: rounding a budget *up* to the next power of two

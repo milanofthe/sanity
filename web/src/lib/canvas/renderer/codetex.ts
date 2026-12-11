@@ -15,7 +15,7 @@ import { rgb } from '$lib/canvas/colour';
 import type { FileData } from '$lib/canvas/data/wire';
 import { OverviewRaster } from './raster';
 import type { RasterLevel, RasterPool } from './rasterpool';
-import type { GL } from './gl';
+import { textureBytes, type GL } from './gl';
 
 /**
  * Texel rows per height class. A file lands in the smallest class at least as
@@ -97,7 +97,6 @@ interface Chunk {
   tex: WebGLTexture;
   layers: number;
   used: number;
-  dirty: boolean;
   /** Layers handed back by `release`, reused before any new one is taken.
    *  Without this a relayout that moves a file into a different height class
    *  leaks a layer every time, and a project being watched relayouts on every
@@ -115,7 +114,7 @@ interface TexClass {
   baseRows: number;
   texCols: number;
   texRows: number;
-  chunks: Chunk[];
+  chunks: (Chunk | null)[];
 }
 
 /** From EXT_texture_filter_anisotropic, which WebGL2 exposes as an extension
@@ -186,7 +185,7 @@ export class OverviewTextures {
   }
 
   private bytesPerLayer(cls: TexClass): number {
-    return cls.texCols * cls.texRows * 4 * 1.34;
+    return textureBytes(cls.texCols, cls.texRows);
   }
 
   private layersFor(cls: TexClass): number {
@@ -229,7 +228,7 @@ export class OverviewTextures {
     if (this.maxAnisotropy > 1) {
       gl.texParameterf(gl.TEXTURE_2D_ARRAY, TEXTURE_MAX_ANISOTROPY, this.maxAnisotropy);
     }
-    return { tex, layers, used: 0, dirty: false, free: [], live: 0 };
+    return { tex, layers, used: 0, free: [], live: 0 };
   }
 
   /** A layer for a file of this many screen rows, holding mip `level` and
@@ -239,31 +238,30 @@ export class OverviewTextures {
     const cls = this.classes[classIdx];
     const texRows = Math.min(cls.baseRows, Math.max(1, lineCount));
 
-    // A released layer first, then a chunk with room, then a new chunk.
-    let chunkIdx = cls.chunks.findIndex((c) => c.free.length > 0);
-    if (chunkIdx >= 0) {
-      const chunk = cls.chunks[chunkIdx];
-      chunk.live++;
-      return { classIdx, chunkIdx, layer: chunk.free.pop()!, texRows, level };
-    }
-    chunkIdx = cls.chunks.findIndex((c) => c.used < c.layers);
+    let chunkIdx = cls.chunks.findIndex((c) => c !== null && (c.free.length > 0 || c.used < c.layers));
     if (chunkIdx < 0) {
-      cls.chunks.push(this.newChunk(cls));
-      chunkIdx = cls.chunks.length - 1;
+      chunkIdx = cls.chunks.indexOf(null);
+      if (chunkIdx < 0) chunkIdx = cls.chunks.push(null) - 1;
+      cls.chunks[chunkIdx] = this.newChunk(cls);
     }
-    const chunk = cls.chunks[chunkIdx];
+    const chunk = cls.chunks[chunkIdx]!;
     chunk.live++;
-    return { classIdx, chunkIdx, layer: chunk.used++, texRows, level };
+    return { classIdx, chunkIdx, layer: chunk.free.pop() ?? chunk.used++, texRows, level };
   }
 
   /** Hand a layer back. The pixels are left alone; `write` clears a layer
-   *  before filling it, so a new occupant cannot see the old one. */
+   *  before filling it, so a new occupant cannot see the old one. A chunk
+   *  whose last layer goes is deleted. */
   release(slot: Slot): void {
-    const chunk = this.classes[slot.classIdx]?.chunks[slot.chunkIdx];
+    const cls = this.classes[slot.classIdx];
+    const chunk = cls?.chunks[slot.chunkIdx];
     if (!chunk || slot.released) return;
     slot.released = true;
     chunk.free.push(slot.layer);
     chunk.live--;
+    if (chunk.live > 0) return;
+    this.gl.deleteTexture(chunk.tex);
+    cls.chunks[slot.chunkIdx] = null;
   }
 
   /** Bytes a layer for a file of this many rows would take at `level`. */
@@ -314,7 +312,7 @@ export class OverviewTextures {
     // A write here supersedes one still out on a worker.
     slot.gen = (slot.gen ?? 0) + 1;
     const cls = this.classes[slot.classIdx];
-    const chunk = cls.chunks[slot.chunkIdx];
+    const chunk = cls.chunks[slot.chunkIdx]!;
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, chunk.tex);
     // Set here rather than trusted: these are global, a 3D upload from an
     // array fails outright with either of them on, and the picture uploads
@@ -329,13 +327,12 @@ export class OverviewTextures {
       },
       (level, w, h, data) => this.upload(slot, level, w, h, data),
     );
-    chunk.dirty = true;
   }
 
   /** One mip level of a slot's layer, `level` counted at full resolution. */
   upload(slot: Slot, level: number, w: number, h: number, data: Uint8Array): void {
     const { gl } = this;
-    const chunk = this.classes[slot.classIdx].chunks[slot.chunkIdx];
+    const chunk = this.classes[slot.classIdx].chunks[slot.chunkIdx]!;
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, chunk.tex);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
@@ -347,16 +344,8 @@ export class OverviewTextures {
     );
   }
 
-  /** Mip chains are written per layer as files arrive, so there is nothing to
-   *  flush. Kept because the call site should not have to know that. */
-  finalize(): void {
-    for (const cls of this.classes) {
-      for (const chunk of cls.chunks) chunk.dirty = false;
-    }
-  }
-
   texture(classIdx: number, chunkIdx: number): WebGLTexture {
-    return this.classes[classIdx].chunks[chunkIdx].tex;
+    return this.classes[classIdx].chunks[chunkIdx]!.tex;
   }
 
   /** Fraction of the class's texel rows that this file occupies. */
@@ -370,12 +359,6 @@ export class OverviewTextures {
     return this.classes[classIdx].texRows;
   }
 
-  chunkKeys(): [number, number][] {
-    const keys: [number, number][] = [];
-    this.classes.forEach((cls, ci) => cls.chunks.forEach((_, chi) => keys.push([ci, chi])));
-    return keys;
-  }
-
   /**
    * Layers in use, and allocated storage in bytes, mip chains included, in
    * all and for the finer levels alone. The finer levels are what the budget
@@ -387,6 +370,7 @@ export class OverviewTextures {
     let detailBytes = 0;
     for (const cls of this.classes) {
       for (const c of cls.chunks) {
+        if (!c) continue;
         layers += c.live;
         const b = this.bytesPerLayer(cls) * c.layers;
         bytes += b;
