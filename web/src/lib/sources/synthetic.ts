@@ -20,6 +20,7 @@ const SYNTHETIC_ARTEFACTS: Record<string, string> = {
 };
 
 let cached: SynthRepo | null = null;
+let seed = num('seed', 7);
 
 function groupsOf(repo: SynthRepo): Omit<FileGroup, 'mode'>[] {
   const acc = new Map<string, { files: number; lines: number }>();
@@ -42,9 +43,10 @@ function groupsOf(repo: SynthRepo): Omit<FileGroup, 'mode'>[] {
 
 export function openSynthetic(app: CanvasApp, regenerate = false, keepView = false): void {
   if (!cached || regenerate) {
+    if (cached) seed++;
     cached = synthRepo({
       fileCount: num('files', 400),
-      seed: regenerate && cached ? Math.floor(Math.random() * 1e6) : num('seed', 7),
+      seed,
       medianLines: num('lines', 180),
       changedFraction: num('changed', 0.03),
     });

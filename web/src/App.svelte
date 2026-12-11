@@ -226,14 +226,14 @@
 			return;
 		}
 		if (syntheticQuery()) {
-			openSynthetic(app, true);
+			openSynthetic(app);
 			return;
 		}
 		if (!inTauri()) {
 			void loadDemoIndex().then((list) => {
 				demos = list;
 				if (list.length > 0) return openDemo(demoName() ?? list[0].id);
-				if (app) openSynthetic(app, true);
+				if (app) openSynthetic(app);
 			});
 			return;
 		}
@@ -241,7 +241,7 @@
 			const bands = s.lod ? bandsFromQuery(`?lod=${s.lod}`) : null;
 			if (bands) setBands(bands);
 			if (s.repo) openFolder(s.repo);
-			else if (app && project.groups.length === 0) openSynthetic(app, true);
+			else if (app && project.groups.length === 0) openSynthetic(app);
 		});
 	});
 
