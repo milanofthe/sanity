@@ -139,6 +139,12 @@ export interface MediaSize {
   version?: string;
 }
 
+export function sameMedia(a: MediaSize | undefined, b: MediaSize | undefined): boolean {
+  if (a === b) return true;
+  return a !== undefined && b !== undefined && a.kind === b.kind && a.w === b.w && a.h === b.h
+    && a.pages === b.pages && a.expanded === b.expanded && a.version === b.version;
+}
+
 /** Space between two pages of an expanded document, as a share of a page's
  *  width. */
 const PAGE_GAP = 0.05;
@@ -204,14 +210,55 @@ export interface FileNode {
   name: string;
   path: string;
   lineCount: number;
-  maxCols: number;
-  clipCols: number;
-  lineCols: ArrayLike<number>;
   geom: PanelGeometry;
   /** Laid out as a fixed-size placeholder rather than drawn. */
   stub: boolean;
   /** Set when the panel holds a picture instead of lines. */
   media?: MediaSize;
+  /** Absolute world position of the panel's top-left corner. */
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface DirNode {
+  kind: 'dir';
+  name: string;
+  path: string;
+  children: Node[];
+  depth: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface StubBlock {
+  kind: 'stubs';
+  /** Its directory's path and a suffix no file path can have, as its key in
+   *  a plan. */
+  path: string;
+  children: FileNode[];
+}
+
+export type Node = FileNode | DirNode | StubBlock;
+
+export interface Layout {
+  root: DirNode;
+  files: FileNode[];
+  dirs: DirNode[];
+  bounds: [number, number, number, number];
+  totalLines: number;
+  /** Laid out from the layout before it rather than from scratch; see
+   *  `computeLayout`. */
+  continued: boolean;
+}
+
+export interface FitFile extends FileNode {
+  maxCols: number;
+  clipCols: number;
+  lineCols: ArrayLike<number>;
   /** False when the slot did not reach the preferred column width; the fitting
    *  passes grow such a file's area and try again. */
   fits: boolean;
@@ -246,19 +293,10 @@ export interface FileNode {
   /** The slot the treemap handed out, kept so overflow can be detected. */
   slotW: number;
   slotH: number;
-  /** Absolute world position of the panel's top-left corner. */
-  x: number;
-  y: number;
-  w: number;
-  h: number;
 }
 
-export interface DirNode {
-  kind: 'dir';
-  name: string;
-  path: string;
-  children: Node[];
-  depth: number;
+export interface FitDir extends DirNode {
+  children: FitNode[];
   area: number;
   /** Smallest slot this directory can hold its frame and its largest child
    *  in, in grid cells. */
@@ -283,10 +321,6 @@ export interface DirNode {
   /** The plan of the same directory in the layout before, when there was
    *  one. */
   planBefore: Plan | null;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
 }
 
 /**
@@ -306,13 +340,9 @@ export interface DirNode {
  * densely, cannot overlap by construction, and reads as what it is: a block of
  * files that are present and not being shown.
  */
-export interface StubBlock {
-  kind: 'stubs';
-  /** Its directory's path and a suffix no file path can have, as its key in
-   *  a plan. */
-  path: string;
+export interface FitBlock extends StubBlock {
   /** The placeholders in this block, in the order they are packed. */
-  children: FileNode[];
+  children: FitFile[];
   area: number;
   baseArea: number;
   minW: number;
@@ -327,17 +357,12 @@ export interface StubBlock {
   h: number;
 }
 
-export type Node = FileNode | DirNode | StubBlock;
+export type FitNode = FitFile | FitDir | FitBlock;
 
-export interface Layout {
-  root: DirNode;
-  files: FileNode[];
-  dirs: DirNode[];
-  bounds: [number, number, number, number];
-  totalLines: number;
-  /** Laid out from the layout before it rather than from scratch; see
-   *  `computeLayout`. */
-  continued: boolean;
+export interface FitLayout extends Layout {
+  root: FitDir;
+  files: FitFile[];
+  dirs: FitDir[];
   /** What a fresh layout of about these entries came to, for the next
    *  relayout to be weighed against; see `computeLayout`. */
   reference?: Reference;
@@ -346,7 +371,7 @@ export interface Layout {
 }
 
 /** A layout's stats, taken once. */
-export function statsOf(l: Layout): LayoutStats {
+export function statsOf(l: FitLayout): LayoutStats {
   return (l.stats ??= layoutStats(l));
 }
 
@@ -359,7 +384,7 @@ export interface Reference {
   uses: number;
 }
 
-function newDir(name: string, path: string, depth: number): DirNode {
+function newDir(name: string, path: string, depth: number): FitDir {
   return {
     kind: 'dir', name, path, children: [], depth, area: 0,
     minW: 1, minH: 1, maxAspect: Infinity, plan: null, planBefore: null, x: 0, y: 0, w: 0, h: 0,
@@ -406,9 +431,9 @@ function panelBounds(lineCols: ArrayLike<number>, geom: PanelGeometry): {
   };
 }
 
-function buildTree(entries: FileEntry[]): DirNode {
+function buildTree(entries: FileEntry[]): FitDir {
   const root = newDir('', '', 0);
-  const dirIndex = new Map<string, DirNode>([['', root]]);
+  const dirIndex = new Map<string, FitDir>([['', root]]);
 
   for (const e of entries) {
     const parts = e.path.split('/');
@@ -506,9 +531,9 @@ function buildTree(entries: FileEntry[]): DirNode {
 
 /** Collapse directories that hold a single subdirectory and nothing else, so
  *  that `src/main/java/com/x` does not cost four nested boxes. */
-function collapseChains(dir: DirNode): void {
+function collapseChains(dir: FitDir): void {
   while (dir.children.length === 1 && dir.children[0].kind === 'dir') {
-    const only = dir.children[0] as DirNode;
+    const only = dir.children[0] as FitDir;
     dir.name = dir.name ? `${dir.name}/${only.name}` : only.name;
     dir.path = only.path;
     dir.children = only.children;
@@ -525,7 +550,7 @@ function collapseChains(dir: DirNode): void {
  * without it a deep directory holding two small files gets a slot its own
  * border does not fit in.
  */
-function computeAreas(dir: DirNode): number {
+function computeAreas(dir: FitDir): number {
   let inner = 0;
   let minW = 1;
   let minH = 1;
@@ -552,10 +577,10 @@ function computeAreas(dir: DirNode): number {
 /** Sort children for a stable, readable order before the treemap sorts them
  *  by area: files before subdirectories, alphabetical within each group. The
  *  treemap keeps this as its tie-break, so equal-sized siblings stay put. */
-function sortChildren(dir: DirNode): void {
-  const files = dir.children.filter((c): c is FileNode => c.kind === 'file');
-  const subs = dir.children.filter((c): c is DirNode => c.kind === 'dir');
-  const byName = (a: FileNode | DirNode, b: FileNode | DirNode) =>
+function sortChildren(dir: FitDir): void {
+  const files = dir.children.filter((c): c is FitFile => c.kind === 'file');
+  const subs = dir.children.filter((c): c is FitDir => c.kind === 'dir');
+  const byName = (a: FitFile | FitDir, b: FitFile | FitDir) =>
     a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
   files.sort(byName);
   subs.sort(byName);
@@ -574,7 +599,7 @@ function chipCells(): { w: number; h: number } {
 }
 
 /** Wrap a directory's placeholders into a block the treemap can place. */
-function stubBlock(dir: string, stubs: FileNode[]): StubBlock {
+function stubBlock(dir: string, stubs: FitFile[]): FitBlock {
   const chip = chipCells();
   const n = stubs.length;
   // Area in world units, from whole chips, so the weight it asks for is the
@@ -613,7 +638,7 @@ function stubBlock(dir: string, stubs: FileNode[]): StubBlock {
  * A chip's width carries no meaning, so stretching it costs nothing and buys
  * something: the wider it is, the more of the file's name fits in it.
  */
-function placeStubs(block: StubBlock, slot: IntRect): void {
+function placeStubs(block: FitBlock, slot: IntRect): void {
   const r = toWorld(slot);
   block.x = r.x;
   block.y = r.y;
@@ -692,7 +717,7 @@ function placeStubs(block: StubBlock, slot: IntRect): void {
   }
 }
 
-function placeFile(f: FileNode, slot: IntRect): void {
+function placeFile(f: FitFile, slot: IntRect): void {
   // Give up a cell at the right and bottom, the same way directories do.
   const own: IntRect = {
     x: slot.x,
@@ -807,9 +832,9 @@ function placeFile(f: FileNode, slot: IntRect): void {
  * row of the box take the rounding.
  */
 function layoutPictureRows(
-  items: FileNode[],
+  items: FitFile[],
   rect: IntRect,
-  assign: (item: FileNode, r: IntRect) => void,
+  assign: (item: FitFile, r: IntRect) => void,
 ): void {
   const aspects = items.map((f) => {
     const want = mediaWant(f.media!);
@@ -876,7 +901,7 @@ function layoutPictureRows(
   });
 }
 
-function placeDir(dir: DirNode, slot: IntRect): void {
+function placeDir(dir: FitDir, slot: IntRect): void {
   // Shrink away from the right and bottom edge so a sibling's border does not
   // land on top of this one. The root has no sibling, so it keeps its cells.
   const gap = dir.depth === 0 ? 0 : DIR_GAP_CELLS;
@@ -909,7 +934,7 @@ function placeDir(dir: DirNode, slot: IntRect): void {
   // treemap; see `layoutPictureRows`.
   const pictures = dir.children.every((c) => c.kind === 'file' && c.media);
   if (pictures && dir.children.length > 1) {
-    layoutPictureRows(dir.children as FileNode[], inner, placeFile);
+    layoutPictureRows(dir.children as FitFile[], inner, placeFile);
     return;
   }
 
@@ -927,7 +952,7 @@ function placeDir(dir: DirNode, slot: IntRect): void {
 }
 
 function collect(
-  dir: DirNode, files: FileNode[], dirs: DirNode[], blocks: StubBlock[],
+  dir: FitDir, files: FitFile[], dirs: FitDir[], blocks: FitBlock[],
 ): void {
   dirs.push(dir);
   for (const c of dir.children) {
@@ -984,7 +1009,7 @@ const ASPECT_TRUST = 3;
  * its rows and its corrections; see `computeLayout`.
  */
 function fitPasses(
-  root: DirNode, files: FileNode[], blocks: StubBlock[], aspect: number,
+  root: FitDir, files: FitFile[], blocks: FitBlock[], aspect: number,
 ): number {
   let remaining = 0;
   for (let pass = 0; pass < FIT_PASSES; pass++) {
@@ -1169,9 +1194,9 @@ const CONTINUE_STRETCH_SLACK = 3;
 export function computeLayout(
   entries: FileEntry[],
   viewport?: { w: number; h: number },
-  before?: Layout,
+  before?: FitLayout,
   filling = false,
-): Layout {
+): FitLayout {
   if (before && filling) {
     // A folder filling in, laid out again as its files arrive: the carried
     // layout unless it has panels that cannot be drawn. Weighed against a
@@ -1210,14 +1235,14 @@ export function computeLayout(
 const REFERENCE_DRIFT = 0.02;
 const REFERENCE_USES = 25;
 
-function stillReference(ref: Reference, l: Layout): boolean {
+function stillReference(ref: Reference, l: FitLayout): boolean {
   return ref.uses < REFERENCE_USES
     && Math.abs(l.files.length - ref.files) <= Math.max(2, ref.files * REFERENCE_DRIFT)
     && Math.abs(l.totalLines - ref.lines) <= ref.lines * REFERENCE_DRIFT;
 }
 
 /** A layout from scratch, carrying itself as the reference. */
-function withReference(l: Layout): Layout {
+function withReference(l: FitLayout): FitLayout {
   l.reference = { stats: statsOf(l), files: l.files.length, lines: l.totalLines, uses: 0 };
   return l;
 }
@@ -1244,23 +1269,23 @@ function asGood(carried: LayoutStats, fresh: LayoutStats): boolean {
 function layoutFrom(
   entries: FileEntry[],
   viewport: { w: number; h: number } | undefined,
-  before: Layout | null,
+  before: FitLayout | null,
   filling = false,
-): Layout {
+): FitLayout {
   const root = buildTree(entries);
   collapseChains(root);
   sortChildren(root);
 
-  const allFiles: FileNode[] = [];
-  const allDirs: DirNode[] = [];
-  const allBlocks: StubBlock[] = [];
+  const allFiles: FitFile[] = [];
+  const allDirs: FitDir[] = [];
+  const allBlocks: FitBlock[] = [];
   collect(root, allFiles, allDirs, allBlocks);
   if (before) carryOver(before, allFiles, allDirs, allBlocks, filling);
   fitPasses(root, allFiles, allBlocks, rootAspect(viewport));
 
-  const files: FileNode[] = [];
-  const dirs: DirNode[] = [];
-  const blocks: StubBlock[] = [];
+  const files: FitFile[] = [];
+  const dirs: FitDir[] = [];
+  const blocks: FitBlock[] = [];
   collect(root, files, dirs, blocks);
   // Outermost first, so nesting reads correctly when they are drawn. Sorted
   // here rather than in the renderer, which was copying and sorting the whole
@@ -1292,7 +1317,7 @@ function layoutFrom(
  * nothing to correct but what changed, and the five lines move nothing.
  */
 function carryOver(
-  before: Layout, files: FileNode[], dirs: DirNode[], blocks: StubBlock[], filling = false,
+  before: FitLayout, files: FitFile[], dirs: FitDir[], blocks: FitBlock[], filling = false,
 ): void {
   const plans = new Map(before.dirs.map((d) => [d.path, d.plan]));
   for (const d of dirs) {
@@ -1300,7 +1325,7 @@ function carryOver(
     d.planBefore = plan && filling ? { ...plan, loose: true } : plan;
   }
   const was = new Map<string, { area: number; baseArea: number; offered?: boolean }>();
-  const beforeBlocks: StubBlock[] = [];
+  const beforeBlocks: FitBlock[] = [];
   collect(before.root, [], [], beforeBlocks);
   for (const f of before.files) was.set(f.path, f);
   for (const b of beforeBlocks) was.set(b.path, b);
@@ -1411,7 +1436,7 @@ export interface LayoutStats {
   worstOverlap: { path: string; children: number; cellsW: number; cellsH: number };
 }
 
-export function layoutStats(l: Layout): LayoutStats {
+export function layoutStats(l: FitLayout): LayoutStats {
   let panelArea = 0;
   let aspectSum = 0;
   let colsSum = 0;
@@ -1472,7 +1497,7 @@ export function layoutStats(l: Layout): LayoutStats {
   // Containment, per directory, over its files and over the chips of its
   // placeholder block. Linear, unlike an all-pairs overlap test, and it
   // catches anything that leaves its box whether or not a sibling is there.
-  const outside = (a: { x: number; y: number; w: number; h: number }, d: DirNode) =>
+  const outside = (a: { x: number; y: number; w: number; h: number }, d: FitDir) =>
     a.w > 0 && a.h > 0
     && (a.x < d.x - 0.5 || a.y < d.y - 0.5
       || a.x + a.w > d.x + d.w + 0.5 || a.y + a.h > d.y + d.h + 0.5);

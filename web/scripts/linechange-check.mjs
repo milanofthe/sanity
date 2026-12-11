@@ -344,7 +344,7 @@ const grown = await page.evaluate(async (path) => {
       // `__sanity.relayout` helper builds a fresh scene instead, which is what
       // scripts/stability-check.mjs wants and the opposite of what a save
       // should do.
-      app.relayout();
+      await app.relayout();
     },
     true,
   );

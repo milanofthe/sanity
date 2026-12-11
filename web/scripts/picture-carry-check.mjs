@@ -51,7 +51,7 @@ const carried = await page.evaluate(async () => {
   const scene = app.scene;
   const src = app.lastSource;
   let keep = 0;
-  app.relayout({ ...src, entries: src.entries.filter((e) => e.media || keep++ % 2 === 0) });
+  await app.relayout({ ...src, entries: src.entries.filter((e) => e.media || keep++ % 2 === 0) });
   const frames = [];
   const t0 = performance.now();
   while (performance.now() - t0 < 600) {

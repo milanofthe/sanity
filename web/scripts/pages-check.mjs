@@ -57,7 +57,7 @@ const collapsed = await page.evaluate((DOC) => {
 const layout = await page.evaluate(async (DOC) => {
   const app = window.__sanity.app;
   const src = app.lastSource;
-  app.relayout({
+  await app.relayout({
     ...src,
     entries: src.entries.map((e) => (e.media?.kind === 'document' ? { ...e, media: { ...e.media, expanded: true } } : e)),
   });

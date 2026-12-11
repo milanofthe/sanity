@@ -2,7 +2,7 @@
 // Rust backend exists and to stress it far past any real repo. It emits the
 // exact same wire format the backend will, so nothing here is throwaway.
 
-import { Kind, LineState, encodeFile, packSpan, type FileData } from './wire';
+import { Kind, LineState, encodeFile, packSpan, type FileData } from './wire.ts';
 import type { FileEntry } from '$lib/canvas/layout/tree';
 
 function mulberry32(seed: number): () => number {
