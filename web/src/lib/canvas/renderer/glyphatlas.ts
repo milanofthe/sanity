@@ -9,6 +9,7 @@
 
 import { font } from '$lib/metrics';
 import { BASELINE_RATIO, CELL_RATIO, MAX_SIZE, baselineAt, exactSize, oneToOne } from './glyphsize';
+import { textureBytes } from './gl';
 
 /** Printable ASCII, which every atlas holds from the start and always in the
  *  same cells: essentially all of what code looks like at a glance. */
@@ -331,6 +332,12 @@ export class GlyphAtlas {
       this.gl.deleteTexture(level.tex);
       this.exact.delete(size);
     }
+  }
+
+  bytes(): number {
+    let sum = 0;
+    for (const l of [...this.levels, ...this.exact.values(), ...this.labels.values()]) sum += textureBytes(l.texW, l.texH);
+    return sum;
   }
 
   static readonly exactSize = exactSize;

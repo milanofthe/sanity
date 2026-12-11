@@ -3,6 +3,13 @@
 
 export type GL = WebGL2RenderingContext;
 
+const RGBA8_BYTES = 4;
+const MIP_CHAIN = 4 / 3;
+
+export function textureBytes(w: number, h: number, mipmapped = true): number {
+  return w * h * RGBA8_BYTES * (mipmapped ? MIP_CHAIN : 1);
+}
+
 export function createContext(canvas: HTMLCanvasElement): GL {
   const gl = canvas.getContext('webgl2', {
     alpha: false,
@@ -80,8 +87,10 @@ export class InstanceBuffer {
   readonly stride: number;
   count = 0;
   private capacity: number;
+  private gl: GL;
 
-  constructor(private gl: GL, stride: number, initialInstances = 4096) {
+  constructor(gl: GL, stride: number, initialInstances = 4096) {
+    this.gl = gl;
     this.stride = stride;
     this.capacity = initialInstances;
     this.data = new Float32Array(initialInstances * stride);
