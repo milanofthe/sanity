@@ -40,6 +40,6 @@ test('an empty buffer is not an error', () => {
 });
 
 test('a thumbnail is as large as the backend makes it', () => {
-  const rust = readFileSync(new URL('../../../../crates/sanity-core/src/thumb.rs', import.meta.url), 'utf8');
+  const rust = readFileSync(new URL('../../../../crates/sanity-core/src/constants.rs', import.meta.url), 'utf8');
   assert.equal(Number(rust.match(/pub const THUMB_MAX: u32 = (\d+);/)?.[1]), THUMB_MAX);
 });
