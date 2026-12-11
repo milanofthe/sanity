@@ -100,6 +100,7 @@ function glyphRunAsFillText() {
     async drawInstead({ run, glyphs, stride, pixels, viewH, codes }) {
       const { font } = await import('/src/lib/metrics.ts');
       const { baselineAt } = await import('/src/lib/canvas/renderer/glyphsize.ts');
+      const { CELL_PAD } = await import('/src/lib/canvas/renderer/glyphatlas.ts');
       passes.drawGlyphRun = function (level, ink, emWorld, oneToOne, b) {
         if (b !== scene.glyphs) drawGlyphRun.call(this, level, ink, emWorld, oneToOne, b);
       };
@@ -147,7 +148,7 @@ function glyphRunAsFillText() {
           whiteMask.font = `${level.size * toBoxY}px ${font.mono}`;
           whiteMask.fillText(
             String.fromCharCode(codes[idx]),
-            cellX + wholeX + (2 + phase / phases) * toBoxX,
+            cellX + wholeX + (CELL_PAD + phase / phases) * toBoxX,
             cellTop + baselineAt(level.size) * toBoxY,
           );
         }
