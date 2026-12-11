@@ -211,10 +211,9 @@ export class GlyphAtlas {
     const first = Math.floor(l.drawn / GRID_COLS);
     const from = first * GRID_COLS;
     const canvas = document.createElement('canvas');
-    const blockH = (l.rows - first) * l.cellH;
     canvas.width = l.texW;
-    canvas.height = blockH * (until - l.next);
-    const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+    canvas.height = (l.rows - first) * l.cellH;
+    const ctx = canvas.getContext('2d')!;
     ctx.font = `${l.size}px ${font.mono}`;
     ctx.fillStyle = '#fff';
     ctx.textBaseline = 'alphabetic';
@@ -244,9 +243,10 @@ export class GlyphAtlas {
     gl.bindTexture(gl.TEXTURE_2D, l.tex);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
     for (let p = l.next; p < until; p++) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
       for (let i = from; i < this.codes.length; i++) {
         const cx = (i % GRID_COLS) * l.cellW;
-        const cy = (p - l.next) * blockH + (Math.floor(i / GRID_COLS) - first) * l.cellH;
+        const cy = (Math.floor(i / GRID_COLS) - first) * l.cellH;
         const x = cx + 2 + p / l.phases;
         const ch = String.fromCharCode(this.codes[i]);
         const f = fit[i - from];
@@ -263,13 +263,7 @@ export class GlyphAtlas {
         ctx.fillText(ch, 0, 0);
         ctx.restore();
       }
-    }
-    const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-    for (let p = l.next; p < until; p++) {
-      gl.texSubImage2D(
-        gl.TEXTURE_2D, 0, 0, (p * l.rows + first) * l.cellH, l.texW, blockH,
-        gl.RGBA, gl.UNSIGNED_BYTE, pixels, (p - l.next) * blockH * l.texW * 4,
-      );
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, (p * l.rows + first) * l.cellH, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
     }
     l.next = until < l.phases ? until : 0;
     if (l.next === 0) l.drawn = l.batch;
