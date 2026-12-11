@@ -117,8 +117,14 @@ for (const source of SOURCES) {
     });
     await page.waitForTimeout(500);
     await settled(page, 180000);
-    last = await page.evaluate(() => ({ ...window.__resources(), vramMb: window.__sanity.app.stats.vramMb }));
-    console.log(`${source}, open ${i}: ${line(last.total)}, vramMb ${last.vramMb}`);
+    last = await page.evaluate(() => ({
+      ...window.__resources(), vramMb: window.__sanity.app.stats.vramMb, waiting: window.__sanity.app.pending.length,
+    }));
+    console.log(`${source}, open ${i}: ${line(last.total)}, vramMb ${last.vramMb}, files waiting ${last.waiting}`);
+    if (last.waiting > 0) {
+      console.log(`FAIL  ${source}: open ${i} stopped with ${last.waiting} files not handed over`);
+      failures++;
+    }
   }
   await browser.close();
 

@@ -1218,7 +1218,7 @@ export class CanvasApp {
 
     if (!this.dirty) {
       this.skipped++;
-      if (state.ticking) {
+      if (state.ticking || this.pending.length > 0) {
         // Still in flight, so keep asking. A decay measured in wall-clock time
         // needs a clock, and stopping here froze a ninety second fade at
         // whatever it had reached: the loop parked, no frames, no dt.
