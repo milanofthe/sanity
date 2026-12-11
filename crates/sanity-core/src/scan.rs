@@ -544,7 +544,7 @@ mod tests {
     ];
 
     #[test]
-    fn width_percentile_agrees_with_width_percentile_in_synth_ts() {
+    fn width_percentile_agrees_with_width_percentile_in_wrap_ts() {
         for &(cols, p, expected) in WIDTHS_OF_THE_TYPESCRIPT_TEST {
             assert_eq!(width_percentile(cols, p), expected, "{cols:?} at {p}");
         }
