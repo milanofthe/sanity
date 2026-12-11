@@ -1,5 +1,5 @@
-import { RASTER_JOBS_PER_WORKER } from '$lib/metrics';
-import type { RasterInput } from './raster';
+import { RASTER_JOBS_PER_WORKER } from '../../metrics.ts';
+import type { RasterInput } from './raster.ts';
 
 export interface RasterLevel {
   level: number;

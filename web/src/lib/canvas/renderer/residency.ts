@@ -1,14 +1,14 @@
-import { BASE_LEVEL, UPLOAD_BUDGET_MS } from '$lib/metrics';
-import { signatures } from '$lib/canvas/linediff';
-import { familyOf } from '$lib/canvas/language';
-import { aggregateState } from '$lib/canvas/changes';
-import type { FileData } from '$lib/canvas/data/wire';
-import { wrapOffsets } from '$lib/canvas/layout/wrap';
-import { OverviewTextures, type Slot } from './codetex';
-import { DetailQueue } from './detailqueue';
-import { sharedPool, type RasterLevel, type RasterPool } from './rasterpool';
-import type { GL } from './gl';
-import type { SceneFile } from './scene';
+import { BASE_LEVEL, UPLOAD_BUDGET_MS } from '../../metrics.ts';
+import { signatures } from '../linediff.ts';
+import { familyOf } from '../language.ts';
+import { aggregateState } from '../changes.ts';
+import type { FileData } from '../data/wire.ts';
+import { wrapOffsets } from '../layout/wrap.ts';
+import { OverviewTextures, type Slot } from './codetex.ts';
+import { DetailQueue } from './detailqueue.ts';
+import { sharedPool, type RasterLevel, type RasterPool } from './rasterpool.ts';
+import type { GL } from './gl.ts';
+import type { SceneFile } from './scene.ts';
 
 interface Arrived {
   f: SceneFile;
@@ -26,15 +26,7 @@ export interface PendingWrite {
   left: number;
 }
 
-/**
- * Bytes of overview detail held per device pixel of the canvas.
- *
- * The budget follows the screen because what needs detail is what is on it:
- * a panel is given the level at which its texels are no denser than its
- * pixels, so at any zoom the detail in use is about as many texels as there
- * are pixels showing code. The factor covers the mip chain, the rounding of
- * each panel to a whole level, and the axis that needs less.
- */
+// Why 64 bytes per pixel: https://github.com/milanofthe/sanity/issues/85
 const DETAIL_BYTES_PER_PIXEL = 64;
 
 export interface ResidencyHost {
@@ -48,34 +40,24 @@ export class Residency {
   private host: ResidencyHost;
   readonly textures: OverviewTextures;
 
-  /** Files holding a detail level, for eviction. */
   private detailed = new Set<SceneFile>();
 
-  /** What those detail layers take, in bytes. */
   private detailBytes = 0;
 
-  /** Panels this frame found needing a finer level than they hold, with the
-   *  level and how large they are on screen, which decides who goes first. */
   readonly wanted = new DetailQueue<SceneFile>();
 
-  /** Set while there is streaming left to do or a layer was just written,
-   *  so the loop draws another frame. */
   streamPending = false;
   readonly arrived: Arrived[] = [];
   writeLeft = UPLOAD_BUDGET_MS;
   private baseWrites = 0;
   private detailWrites = 0;
 
-  /** Rasterises the base overviews of a project being opened; see
-   *  rasterpool.ts. Null where workers are not available. */
   private pool: RasterPool | null = sharedPool();
 
   frameWrites = 0;
   private evictFrame = -1;
 
-  /** Panels holding detail, most recently drawn first, so `pop` takes the
-   *  one drawn longest ago. */
-  private evictQueue: SceneFile[] = [];
+  private drawnLongestAgoLast: SceneFile[] = [];
 
   constructor(gl: GL, files: Map<string, SceneFile>, colours: number[], host: ResidencyHost) {
     this.gl = gl;
@@ -84,15 +66,7 @@ export class Residency {
     this.textures = new OverviewTextures(gl, colours);
   }
 
-  /**
-   * Put a version of a file's overview on screen: `data` at the panel's
-   * column width, into the base and, when `detail` is a level, a finer layer.
-   *
-   * Rasterised on the workers where there are some, into layers of its own,
-   * and swapped in whole when the last of them is back: until then the panel
-   * keeps drawing the version it had, rows, layers and lines together. A
-   * newer write supersedes one still out, which gives its layers back.
-   */
+  // Why a write is swapped in whole: https://github.com/milanofthe/sanity/issues/85
   write(f: SceneFile, data: FileData, detail: number | null, base: boolean): void {
     this.cancelWrite(f);
     if (data !== f.data) f.sig = signatures(data.lineCount, data.lineCols, data.spanStart, data.spans);
@@ -130,13 +104,11 @@ export class Residency {
     }
   }
 
-  /** A new frame's budget, spent first on what the workers sent back. */
   startWrites(): void {
     this.writeLeft = UPLOAD_BUDGET_MS;
     this.uploadArrived();
   }
 
-  /** What is left of this frame's budget, for the caller handing over files. */
   writeBudget(): number {
     return this.writeLeft;
   }
@@ -219,7 +191,6 @@ export class Residency {
     }
   }
 
-  /** The workers have as much as they can use; hand over more later. */
   rasterSaturated(): boolean {
     return this.pool?.saturated ?? false;
   }
@@ -228,17 +199,14 @@ export class Residency {
     return this.streamPending || this.detailWrites > 0;
   }
 
-  /** Overviews still out on a worker, other than detail streaming in. */
   rasterBusy(): boolean {
     return this.baseWrites > 0;
   }
 
-  /** Detail held and allowed, in bytes, and how many panels hold it. */
   detailStats(): { bytes: number; budget: number; files: number } {
     return { bytes: this.detailBytes, budget: this.detailBudget(), files: this.detailed.size };
   }
 
-  /** Give a file's detail layer back. */
   dropDetail(f: SceneFile): void {
     if (!f.detail) return;
     this.detailBytes -= this.textures.slotBytes(f.detail);
@@ -247,30 +215,21 @@ export class Residency {
     this.detailed.delete(f);
   }
 
-  /** Detail may take this many bytes, from the size of the drawing buffer. */
   private detailBudget(): number {
     const { gl } = this;
     return Math.max(64 << 20, DETAIL_BYTES_PER_PIXEL * gl.drawingBufferWidth * gl.drawingBufferHeight);
   }
 
-  /**
-   * Free detail until `bytes` more fit the budget, from the panels drawn
-   * longest ago. Never one drawn this frame: taking what is on screen to
-   * make room for something else on screen only moves the blur around.
-   */
   private evict(bytes: number, frame: number): boolean {
     const budget = this.detailBudget();
     if (this.detailBytes + bytes <= budget) return true;
-    // Sorted once per frame, when it is first needed, and walked from there:
-    // sorting per write was the whole cost of a frame that streamed a few
-    // hundred layers into a full budget.
     if (this.evictFrame !== frame) {
       this.evictFrame = frame;
-      this.evictQueue = [...this.detailed].filter((f) => f.shownAt !== frame);
-      this.evictQueue.sort((a, b) => b.drawnAt - a.drawnAt);
+      this.drawnLongestAgoLast = [...this.detailed].filter((f) => f.shownAt !== frame);
+      this.drawnLongestAgoLast.sort((a, b) => b.drawnAt - a.drawnAt);
     }
-    while (this.evictQueue.length > 0) {
-      const f = this.evictQueue.pop()!;
+    while (this.drawnLongestAgoLast.length > 0) {
+      const f = this.drawnLongestAgoLast.pop()!;
       if (!f.detail) continue;
       this.dropDetail(f);
       if (this.detailBytes + bytes <= budget) return true;
@@ -278,24 +237,15 @@ export class Residency {
     return false;
   }
 
-  /**
-   * Write the detail this frame asked for, largest panels first, inside the
-   * time budget and the byte budget.
-   */
   stream(frame: number): void {
     const wanted = this.wanted;
     this.streamPending = false;
     if (wanted.size === 0) return;
-    // Not while a project is still being opened, whose bases go to the
-    // workers first.
     if (this.rasterBusy()) {
       this.streamPending = true;
       return;
     }
-    // Kept from one frame to the next until written, rather than rebuilt from
-    // what each frame drew: at rest the far view draws its rest image and no
-    // panels, so a list rebuilt per frame was empty after the first, and the
-    // detail stopped streaming after fifteen files out of ten thousand.
+    // Why the requests outlive the frame: https://github.com/milanofthe/sanity/issues/85
     const t0 = performance.now();
     while (wanted.size > 0) {
       if (performance.now() - t0 > this.writeLeft) {
@@ -303,15 +253,12 @@ export class Residency {
         break;
       }
       const { key: f, level } = wanted.take()!;
-      // Gone, or rewritten since it was asked for.
       if (this.files.get(f.node.path) !== f || f.node.stub || f.writing) continue;
       if (f.detail && f.detail.level <= level) continue;
       const rows = f.rows[f.data.lineCount];
       const bytes = this.textures.bytesFor(rows, level);
       const freed = f.detail ? this.textures.slotBytes(f.detail) : 0;
       if (!this.evict(bytes - freed, frame)) {
-        // The budget is full of what is on screen; the rest waits for the
-        // view to change rather than being asked for every frame.
         wanted.clear();
         break;
       }

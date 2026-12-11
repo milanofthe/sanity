@@ -5,20 +5,7 @@ import type { RasterLevel, RasterPool } from './rasterpool.ts';
 import type { RasterInput } from './raster.ts';
 import { BASE_LEVEL } from '../../metrics.ts';
 import type { FileData } from '../data/wire.ts';
-
-function fakeGl() {
-  const deleted: object[] = [];
-  const gl = new Proxy(
-    {
-      getParameter: () => 2048,
-      getExtension: () => null,
-      createTexture: () => ({}),
-      deleteTexture: (t: object) => deleted.push(t),
-    } as Record<string, unknown>,
-    { get: (target, key) => (key in target ? target[key as string] : typeof key === 'string' && /^[A-Z_0-9]+$/.test(key) ? 0 : () => {}) },
-  ) as unknown as WebGL2RenderingContext;
-  return { gl, deleted };
-}
+import { fakeGl } from './fakegl.ts';
 
 const file = { lineCount: 10, spans: new Uint32Array(0), spanStart: new Uint32Array(11) } as unknown as FileData;
 const rows = new Uint32Array(11).map((_, i) => i);
