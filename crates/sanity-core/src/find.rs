@@ -158,7 +158,7 @@ mod tests {
 
     #[test]
     fn columns_are_characters_not_bytes() {
-        let (hits, _) = find_in_text("\u{fc}b\u{fc}b x", "x", 10);
+        let (hits, _) = find_in_text("\u{fc}b\u{1f600}b x", "x", 10);
         assert_eq!(hits, vec![Hit { line: 0, col: 5 }]);
     }
 
