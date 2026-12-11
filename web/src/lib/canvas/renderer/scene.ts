@@ -197,6 +197,7 @@ interface ViewOpts {
   live: boolean;
   /** Rendering into a tile: no hover, no exact glyph atlas. */
   bake: boolean;
+  damage?: WorldBox;
 }
 
 const LIVE: ViewOpts = {
@@ -228,6 +229,10 @@ const REST_MIN_MS = 250;
 
 /** Time a frame at rest may spend making the tiles for its view. */
 const REST_TILE_BUDGET_MS = 4;
+
+const CULL_MARGIN_PX = 64;
+type WorldBox = readonly [number, number, number, number];
+const EVERYWHERE: WorldBox = [-Infinity, -Infinity, Infinity, Infinity];
 
 /** How long the camera has to be still before the view counts as at rest:
  *  the exact glyph atlas, pictures 1:1, and in the far view the rest image. */
@@ -768,7 +773,7 @@ export class Scene {
     this.hits = hits;
     this.current = current;
     this.tiles.invalidateAll();
-    if (this.rest) this.rest.dirty = true;
+    this.damageRest();
   }
 
   /**
@@ -796,7 +801,7 @@ export class Scene {
     this.matched = paths;
     this.matchedDirs.clear();
     this.tiles.invalidateAll();
-    if (this.rest) this.rest.dirty = true;
+    this.damageRest();
     if (!paths) return;
     // Every directory on the way to a match, so the boxes around it stay lit.
     for (const path of paths) {
@@ -1048,7 +1053,7 @@ export class Scene {
     this.mediaGrid = new SpatialGrid(this.mediaIdx.map((i) => files[i]));
     // Every position may have moved.
     this.tiles.clear();
-    if (this.rest) this.rest.dirty = true;
+    this.damageRest();
   }
 
   /** Put a file in the map and where the grid's answers find it. */
@@ -1175,7 +1180,7 @@ export class Scene {
     }
     this.textures.finalize();
     this.tiles.invalidateAll();
-    if (this.rest) this.rest.dirty = true;
+    this.damageRest();
   }
 
   addFile(node: FileNode, data: FileData): void {
@@ -1692,12 +1697,12 @@ export class Scene {
     if (this.labels !== this.labelsWas) {
       this.labelsWas = this.labels;
       this.tiles.invalidateAll();
-      if (this.rest) this.rest.dirty = true;
+      this.damageRest();
     }
     if (this.tintLanguages !== this.tintWas) {
       this.tintWas = this.tintLanguages;
       this.tiles.invalidateAll();
-    if (this.rest) this.rest.dirty = true;
+      this.damageRest();
     }
 
     let visibleFiles: number;
@@ -1767,7 +1772,7 @@ export class Scene {
     const glyphFade = w.glyphs;
 
     this.setView(cam);
-    const [vx0, vy0, vx1, vy1] = cam.visibleRect(64);
+    const [vx0, vy0, vx1, vy1] = this.cullBox(cam, opts.damage ?? EVERYWHERE);
     this.viewRect = [vx0, vy0, vx1, vy1];
 
     this.bgRects.reset();
@@ -1955,6 +1960,10 @@ export class Scene {
     this.viewH = target ? target.h : gl.drawingBufferHeight;
     gl.bindFramebuffer(gl.FRAMEBUFFER, target ? target.fbo : null);
     gl.viewport(0, 0, this.viewW, this.viewH);
+    if (opts.damage) {
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(...this.scissorBox(cam, opts.damage));
+    }
     if (opts.clear) {
       const [br, bg, bb] = rgb(this.pal.surface.bg);
       gl.clearColor(br, bg, bb, 1);
@@ -1969,8 +1978,30 @@ export class Scene {
     this.drawGlyphs(pxPerLine, cam.dpr);
     this.drawRects(this.fgRects);
 
+    if (opts.damage) gl.disable(gl.SCISSOR_TEST);
     if (target) gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     return visibleFiles;
+  }
+
+  private cullBox(cam: Camera, damage: WorldBox): [number, number, number, number] {
+    const [x0, y0, x1, y1] = cam.visibleRect(CULL_MARGIN_PX);
+    const m = (2 * CULL_MARGIN_PX) / cam.zoom;
+    return [
+      Math.max(x0, damage[0] - m), Math.max(y0, damage[1] - m),
+      Math.min(x1, damage[2] + m), Math.min(y1, damage[3] + m),
+    ];
+  }
+
+  private scissorBox(cam: Camera, damage: WorldBox): [number, number, number, number] {
+    const w = this.viewW;
+    const h = this.viewH;
+    const kx = w / cam.vw;
+    const ky = h / cam.vh;
+    const x0 = Math.max(0, Math.floor(w / 2 + ((damage[0] - cam.x) * cam.zoom - CULL_MARGIN_PX) * kx));
+    const x1 = Math.min(w, Math.ceil(w / 2 + ((damage[2] - cam.x) * cam.zoom + CULL_MARGIN_PX) * kx));
+    const y0 = Math.max(0, Math.floor(h / 2 - ((damage[3] - cam.y) * cam.zoom + CULL_MARGIN_PX) * ky));
+    const y1 = Math.min(h, Math.ceil(h / 2 - ((damage[1] - cam.y) * cam.zoom - CULL_MARGIN_PX) * ky));
+    return [x0, y0, Math.max(0, x1 - x0), Math.max(0, y1 - y0)];
   }
 
   /**
@@ -2664,7 +2695,16 @@ export class Scene {
   private invalidateTiles(f: SceneFile): void {
     const n = f.node;
     this.tiles.invalidate(n.x, n.y, n.w, n.h);
-    if (this.rest) this.rest.dirty = true;
+    this.damageRest([n.x, n.y, n.x + n.w, n.y + n.h]);
+  }
+
+  private damageRest(box: WorldBox = EVERYWHERE): void {
+    const r = this.rest;
+    if (!r) return;
+    const d = r.dirty;
+    r.dirty = d === null ? box : [
+      Math.min(d[0], box[0]), Math.min(d[1], box[1]), Math.max(d[2], box[2]), Math.max(d[3], box[3]),
+    ];
   }
 
   /**
@@ -2680,7 +2720,7 @@ export class Scene {
    */
   private rest: {
     tex: WebGLTexture; fbo: WebGLFramebuffer; w: number; h: number;
-    x: number; y: number; zoom: number; dpr: number; dirty: boolean;
+    x: number; y: number; zoom: number; dpr: number; dirty: WorldBox | null;
     lacking: boolean; renderedAt: number; retries: number;
   } | null = null;
 
@@ -2688,7 +2728,7 @@ export class Scene {
   private restFits(cam: Camera): boolean {
     const r = this.rest;
     const { gl } = this;
-    return r !== null && !r.dirty && r.x === cam.x && r.y === cam.y && r.zoom === cam.zoom
+    return r !== null && r.dirty === null && r.x === cam.x && r.y === cam.y && r.zoom === cam.zoom
       && r.w === gl.drawingBufferWidth && r.h === gl.drawingBufferHeight;
   }
 
@@ -2716,26 +2756,27 @@ export class Scene {
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       r = {
-        tex, fbo, w, h, x: 0, y: 0, zoom: 0, dpr: 1, dirty: true,
+        tex, fbo, w, h, x: 0, y: 0, zoom: 0, dpr: 1, dirty: EVERYWHERE,
         lacking: false, renderedAt: 0, retries: 0,
       };
       this.rest = r;
     }
-    const moved = r.x !== cam.x || r.y !== cam.y || r.zoom !== cam.zoom;
+    const moved = r.x !== cam.x || r.y !== cam.y || r.zoom !== cam.zoom || r.dpr !== cam.dpr;
     if (moved) r.retries = 0;
+    const damage = moved || r.dirty === null ? EVERYWHERE : r.dirty;
     this.bakeLacking = false;
     this.restDrawing = true;
     this.drawView(cam, 0, {
       target: { fbo: r.fbo, w, h }, only: null, skip, dirs: true, clear: true,
-      live: false, bake: false,
+      live: false, bake: false, damage,
     });
     this.restDrawing = false;
     r.x = cam.x;
     r.y = cam.y;
     r.zoom = cam.zoom;
     r.dpr = cam.dpr;
-    r.dirty = false;
-    r.lacking = this.bakeLacking;
+    r.dirty = null;
+    r.lacking = this.bakeLacking || (damage !== EVERYWHERE && r.lacking);
     r.renderedAt = performance.now();
   }
   /** Set while the rest image is drawn, so missing detail is noted. */
@@ -2839,14 +2880,14 @@ export class Scene {
       if (r && r.lacking && r.retries < TILE_RETRIES && !this.streamPending
         && now - r.renderedAt >= TILE_RETRY_MS) {
         r.retries++;
-        r.dirty = true;
+        this.damageRest();
       }
       // Out of date only because something in it changed, not because the
       // view moved: kept a little longer. While a large project loads every
       // frame adds panels to it, and drawing it again for each of them was a
       // full live frame, 55 milliseconds at a hundred thousand files, every
       // frame, for four minutes.
-      const stale = r !== null && r.dirty && r.x === cam.x && r.y === cam.y
+      const stale = r !== null && r.dirty !== null && r.x === cam.x && r.y === cam.y
         && r.zoom === cam.zoom && now - r.renderedAt < REST_MIN_MS;
       const drewRest = !stale && !this.restFits(cam);
       if (drewRest) {
@@ -2855,7 +2896,7 @@ export class Scene {
         this.frameRestMs += performance.now() - tr;
       }
       const rr = this.rest!;
-      this.tilesPending = stale || rr.dirty || (rr.lacking && rr.retries < TILE_RETRIES);
+      this.tilesPending = stale || rr.dirty !== null || (rr.lacking && rr.retries < TILE_RETRIES);
       // Rendered with y up, so drawn with v flipped.
       this.bindScreenTexture(cam, rr.tex, rr.w, rr.h, [0, 1, 1, 0], [lx0, ly0, lx1 - lx0, ly1 - ly0]);
       gl.disable(gl.BLEND);
@@ -2899,7 +2940,7 @@ export class Scene {
     // The view as it was at rest, under everything, so a pan starting from
     // rest has no holes while the tiles for it are still being made.
     const rest = this.rest;
-    if (missing > 0 && rest && !rest.dirty) {
+    if (missing > 0 && rest && rest.dirty === null) {
       const ww = rest.w / (rest.zoom * rest.dpr);
       const wh = rest.h / (rest.zoom * rest.dpr);
       gl.uniform4f(this.uImage.uUv, 0, 1, 1, 0);

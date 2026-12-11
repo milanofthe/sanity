@@ -321,6 +321,12 @@ export async function canvasBox(page) {
   });
 }
 
+export async function canvasShot(page) {
+  await frameOnScreen(page);
+  const box = await canvasBox(page);
+  return decodePng(await page.screenshot({ clip: { x: box.x, y: box.y, width: box.w, height: box.h } }));
+}
+
 export function pixelDiff(A, B, threshold = 20, rect = null) {
   // `rect` in device pixels, clamped to the image. Without it a check that
   // means "this panel changed" passes on anything anywhere on screen, and a

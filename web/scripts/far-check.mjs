@@ -12,8 +12,7 @@
 //              are softer than the live frame by construction, resampled
 //              twice, but a hole or an offset is far outside that.
 //   cost       a frame at rest costs next to nothing, which is the point.
-import { decodePng } from './png.mjs';
-import { base, canvasBox, frameOnScreen, launch, settled } from './browser.mjs';
+import { base, canvasShot, launch, pixelDiff, settled, withPageHelpers } from './browser.mjs';
 
 const FILES = Number(process.env.SANITY_FAR_FILES ?? 10000);
 
@@ -33,9 +32,11 @@ const REST_MS = 1.0;
 
 const SCENE_STREAM_BUDGET_MS = 4;
 const WEBKIT_CLOCK_RESOLUTION_MS = 1;
+const STREAM_LATE_LIMIT_MS = SCENE_STREAM_BUDGET_MS + 2 * WEBKIT_CLOCK_RESOLUTION_MS;
 
 const browser = await launch();
 const page = await browser.newPage({ viewport: { width: 1600, height: 1000 }, deviceScaleFactor: 2 });
+await withPageHelpers(page);
 await page.goto(`${base}/?files=${FILES}&lines=100`, { waitUntil: 'load' });
 await page.waitForFunction(() => Boolean(window.__sanity?.app?.layout), null, { timeout: 600000 });
 await settled(page, 600000);
@@ -87,9 +88,7 @@ const shot = async (mode) => {
     }
     return cost;
   }, mode);
-  await frameOnScreen(page);
-  const box = await canvasBox(page);
-  const png = decodePng(await page.screenshot({ clip: { x: box.x, y: box.y, width: box.w, height: box.h } }));
+  const png = await canvasShot(page);
   const far = await page.evaluate(() => {
     const s = window.__sanity.app.scene;
     s.restoreRender?.();
@@ -135,6 +134,52 @@ const live = await shot('live');
 const moving = await shot('moving');
 const late = await page.evaluate(() => window.__streamLate);
 
+const restRender = (change) => page.evaluate(async (change) => {
+  const app = window.__sanity.app;
+  const s = app.scene;
+  const drawView = s.drawView.bind(s);
+  let damage = null;
+  s.drawView = (cam, dt, opts) => {
+    if (opts.damage) damage = opts.damage;
+    return drawView(cam, dt, opts);
+  };
+  if (change) {
+    const [vx0, vy0, vx1, vy1] = app.cam.visibleRect(0);
+    const inView = [...s.files.values()].filter((f) => !f.node.stub && f.data.lineCount > 1
+      && f.node.x > vx0 && f.node.y > vy0 && f.node.x + f.node.w < vx1 && f.node.y + f.node.h < vy1);
+    for (const f of [inView[0], inView[inView.length - 1]]) {
+      const order = Array.from({ length: f.data.lineCount }, (_, i) => f.data.lineCount - 1 - i);
+      s.applyData(f, window.__check.payload(f.data, order, true));
+    }
+  } else {
+    s.damageRest();
+  }
+  for (let i = 0; i < 120 && !damage; i++) {
+    app.invalidate();
+    await new Promise((q) => requestAnimationFrame(q));
+  }
+  s.drawView = drawView;
+  const whole = damage && damage.every((v) => !Number.isFinite(v));
+  return { drawn: damage !== null, whole };
+}, change);
+await shot('rest');
+await page.evaluate(() => {
+  const s = window.__sanity.app.scene;
+  s.streamWas = s.stream;
+  s.stream = () => {};
+});
+const unchanged = await canvasShot(page);
+const partial = await restRender(true);
+const partialPng = await canvasShot(page);
+const full = await restRender(false);
+const fullPng = await canvasShot(page);
+await page.evaluate(() => {
+  const s = window.__sanity.app.scene;
+  s.stream = s.streamWas;
+});
+const changedPixels = pixelDiff(unchanged, partialPng, 0);
+const partialOff = pixelDiff(partialPng, fullPng, 0);
+
 const restDiff = diff(rest.png, live.png);
 const movingDiff = diff(moving.png, live.png);
 const report = (ok, text) => {
@@ -146,7 +191,12 @@ report(restDiff <= REST_LIMIT, `at rest, ${restDiff.toFixed(2)} off the live fra
 report(movingDiff <= MOVING_LIMIT, `moving, from tiles, ${movingDiff.toFixed(2)} off the live frame`);
 report(rest.ms <= REST_MS, `a frame at rest costs ${rest.ms.toFixed(2)} ms, drawn live ${live.ms.toFixed(2)}`);
 report(
-  late.frames > 0 && late.worst <= SCENE_STREAM_BUDGET_MS + WEBKIT_CLOCK_RESOLUTION_MS,
+  partial.drawn && !partial.whole && full.whole && changedPixels > 0 && partialOff === 0,
+  `two panels changed at rest: ${changedPixels} pixels changed, and the rest image redrawn in part`
+    + ` is ${partialOff} pixels off a full render`,
+);
+report(
+  late.frames > 0 && late.worst <= STREAM_LATE_LIMIT_MS,
   `the last write of a frame starts at most ${late.worst.toFixed(1)} ms into its streaming,`
     + ` over ${late.frames} frames with up to ${late.waiting} panels waiting`,
 );

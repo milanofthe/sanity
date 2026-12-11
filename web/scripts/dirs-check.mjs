@@ -10,8 +10,7 @@
 //   click        a label takes the camera to its directory.
 //   cost         the label pass is a small part of a frame, on the demo and
 //                on ten thousand files.
-import { decodePng } from './png.mjs';
-import { base, canvasBox, frameOnScreen, launch, pixelDiff, settled } from './browser.mjs';
+import { base, canvasBox, canvasShot, launch, pixelDiff, settled } from './browser.mjs';
 
 /** Labels the whole view of pathsim has at least: its four top-level parts
  *  and a few below them. Measured 11. */
@@ -48,11 +47,7 @@ const open = async (query) => {
   });
 };
 
-const shot = async () => {
-  await frameOnScreen(page);
-  const box = await canvasBox(page);
-  return decodePng(await page.screenshot({ clip: { x: box.x, y: box.y, width: box.w, height: box.h } }));
-};
+const shot = () => canvasShot(page);
 
 const cost = () => page.evaluate(() => {
   const app = window.__sanity.app;
