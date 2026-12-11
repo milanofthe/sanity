@@ -32,6 +32,7 @@ import { lineAtRow, visualRowsCached, wrapOffsets } from '$lib/canvas/layout/wra
 import { pageSheet, showsAllPages, type DirNode, type FileNode, type Layout, type MediaSize } from '$lib/canvas/layout/tree';
 import { BASELINE_RATIO, GlyphAtlas, type AtlasLevel } from './glyphatlas';
 import { BASE_LEVEL, OverviewTextures, type Slot } from './codetex';
+import { DetailQueue } from './detailqueue';
 import { MediaTextures } from './mediatex';
 import { isVector } from './imagedecode';
 import { SpatialGrid } from '$lib/canvas/spatial';
@@ -697,7 +698,7 @@ export class Scene {
   private detailBytes = 0;
   /** Panels this frame found needing a finer level than they hold, with the
    *  level and how large they are on screen, which decides who goes first. */
-  private wanted = new Map<SceneFile, { level: number; area: number }>();
+  private wanted = new DetailQueue<SceneFile>();
   /** Set while there is streaming left to do or a layer was just written,
    *  so the loop draws another frame. */
   private streamPending = false;
@@ -2615,7 +2616,7 @@ export class Scene {
     if (need < BASE_LEVEL && (!f.detail || f.detail.level > need)) {
       if (this.baking || this.restDrawing) this.bakeLacking = true;
       const s = zoom * this.tf.scale;
-      this.wanted.set(f, { level: need, area: n.w * n.h * s * s });
+      this.wanted.ask(f, need, n.w * n.h * s * s);
     }
     const slot = f.detail ?? f.slot;
     const b = this.overviewBuffer(slot.classIdx, slot.chunkIdx);
@@ -3072,14 +3073,13 @@ export class Scene {
     // what each frame drew: at rest the far view draws its rest image and no
     // panels, so a list rebuilt per frame was empty after the first, and the
     // detail stopped streaming after fifteen files out of ten thousand.
-    const order = [...wanted].sort((a, b) => b[1].area - a[1].area);
     const t0 = performance.now();
-    for (const [f, { level }] of order) {
+    while (wanted.size > 0) {
       if (performance.now() - t0 > STREAM_BUDGET_MS) {
         this.streamPending = true;
         break;
       }
-      wanted.delete(f);
+      const { key: f, level } = wanted.take()!;
       // Gone, or rewritten since it was asked for.
       if (this.files.get(f.node.path) !== f || f.node.stub) continue;
       if (f.detail && f.detail.level <= level) continue;

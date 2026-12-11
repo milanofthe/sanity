@@ -31,6 +31,9 @@ const MOVING_LIMIT = 12;
 /** Milliseconds a frame at rest may cost, against 5.3 drawing every panel. */
 const REST_MS = 1.0;
 
+const SCENE_STREAM_BUDGET_MS = 4;
+const WEBKIT_CLOCK_RESOLUTION_MS = 1;
+
 const browser = await launch();
 const page = await browser.newPage({ viewport: { width: 1600, height: 1000 }, deviceScaleFactor: 2 });
 await page.goto(`${base}/?files=${FILES}&lines=100`, { waitUntil: 'load' });
@@ -105,10 +108,32 @@ const diff = (a, b) => {
   return sum / ((a.data.length / 4) * 3);
 };
 
+await page.evaluate(() => {
+  const s = window.__sanity.app.scene;
+  const stream = s.stream.bind(s);
+  const write = s.textures.write.bind(s.textures);
+  let lastStart = 0;
+  window.__streamLate = { worst: 0, frames: 0, waiting: 0 };
+  s.textures.write = (...a) => {
+    lastStart = performance.now();
+    return write(...a);
+  };
+  s.stream = (frame) => {
+    const t0 = performance.now();
+    const late = window.__streamLate;
+    late.waiting = Math.max(late.waiting, s.wanted.size);
+    lastStart = t0;
+    stream(frame);
+    late.worst = Math.max(late.worst, lastStart - t0);
+    if (lastStart > t0) late.frames++;
+  };
+});
+
 let failures = 0;
 const rest = await shot('rest');
 const live = await shot('live');
 const moving = await shot('moving');
+const late = await page.evaluate(() => window.__streamLate);
 
 const restDiff = diff(rest.png, live.png);
 const movingDiff = diff(moving.png, live.png);
@@ -120,6 +145,11 @@ report(rest.far && moving.far, `the view is drawn far (${FILES} files)`);
 report(restDiff <= REST_LIMIT, `at rest, ${restDiff.toFixed(2)} off the live frame`);
 report(movingDiff <= MOVING_LIMIT, `moving, from tiles, ${movingDiff.toFixed(2)} off the live frame`);
 report(rest.ms <= REST_MS, `a frame at rest costs ${rest.ms.toFixed(2)} ms, drawn live ${live.ms.toFixed(2)}`);
+report(
+  late.frames > 0 && late.worst <= SCENE_STREAM_BUDGET_MS + WEBKIT_CLOCK_RESOLUTION_MS,
+  `the last write of a frame starts at most ${late.worst.toFixed(1)} ms into its streaming,`
+    + ` over ${late.frames} frames with up to ${late.waiting} panels waiting`,
+);
 
 await browser.close();
 console.log(failures === 0 ? '\nthe far view is the live view, for less' : `\n${failures} failure(s)`);
