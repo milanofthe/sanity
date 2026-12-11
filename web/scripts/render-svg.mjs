@@ -1,12 +1,3 @@
-// Render an SVG to PNG at given sizes, through the browser that is already a
-// dependency here.
-//
-//   node web/scripts/render-svg.mjs <in.svg> <out-prefix> <size>...
-//
-// Exists because generating the icon set needs a rasteriser and adding one as
-// a dependency for a handful of files a year is not worth it. Chromium renders
-// SVG correctly, which a hand-rolled converter would not.
-
 import { readFileSync, writeFileSync } from 'node:fs';
 import { launch } from './browser.mjs';
 
@@ -25,7 +16,6 @@ for (const raw of sizes) {
     viewport: { width: size, height: size },
     deviceScaleFactor: 1,
   });
-  // Transparent behind the SVG, so a mark with rounded corners keeps them.
   await page.setContent(
     `<style>html,body{margin:0;background:transparent}svg{display:block;width:${size}px;height:${size}px}</style>${svg}`,
     { waitUntil: 'load' },

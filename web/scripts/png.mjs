@@ -1,13 +1,5 @@
-// Minimal PNG reader, for the checks that need actual pixels.
-//
-// Exists because reading pixels out of the WebGL canvas does not work from
-// outside a frame: the drawing buffer is discarded after compositing unless
-// `preserveDrawingBuffer` is set, which would slow down the thing being
-// measured. A screenshot is the honest way in, and zlib is already in node.
-
 import { inflateSync } from 'node:zlib';
 
-/** Decode an 8-bit RGB or RGBA PNG into { width, height, data } as RGBA. */
 export function decodePng(buf) {
   if (buf.readUInt32BE(0) !== 0x89504e47) throw new Error('not a PNG');
   let pos = 8;
@@ -50,7 +42,7 @@ export function decodePng(buf) {
     const line = Buffer.from(raw.subarray(p, p + stride));
     p += stride;
 
-    // Undo the per-line filter; see the PNG spec, these are all of them.
+    // The five filter types: https://www.w3.org/TR/png-3/#9Filter-types
     if (filter === 1) {
       for (let i = channels; i < stride; i++) line[i] = (line[i] + line[i - channels]) & 255;
     } else if (filter === 2) {

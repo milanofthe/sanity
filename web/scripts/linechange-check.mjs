@@ -1,21 +1,5 @@
-// Asserts that a change plays as one gesture and leaves a mark.
-//
-// The lines that go away go away first, and only then do the new ones arrive.
-// Afterwards the lines that arrived keep a band, which fades out with the
-// panel's glow: a save is worth seeing for a while and not beyond it.
-//
-// There used to be a second check for the same thing driven by git's per-line
-// state against a baseline. That went with the baseline: changes are shown per
-// save now, from a diff of the two versions, so this is the only path there
-// is.
-//
-// That order is the whole point. Swapping the content and highlighting the
-// result reads as a flicker; taking the old lines out, then putting the new
-// ones in, reads as an edit. So the check asserts the sequence, not just that
-// something happened, and it does it in pixels as well as in state, because
-// the state could be right while nothing is drawn.
-
 import { decodePng } from './png.mjs';
+import { metrics } from '../src/lib/metrics.ts';
 import {
   canvasBox, frameOnScreen, ink, launch, loadApp, pixelDiff, settled, withPageHelpers,
 } from './browser.mjs';
@@ -33,17 +17,14 @@ const fail = (msg) => {
   failures++;
 };
 
-// A zoom where the bands are drawn at all: they come up with the token bars.
-//
-// Set here and again before the measurement at the end. A change relayouts the
-// project and the app refits the camera when the new layout no longer fits the
-// old view, so the zoom set at the start does not necessarily survive the
-// edit: about one run in three came back at the fit zoom, where the panel is
-// fourteen pixels wide, and the check reported a missing band rather than a
-// camera that had moved.
-const ZOOM = 5 / 14;
+const TOKEN_BAR_ZOOM = 5 / metrics.lineHeight;
+const OVERVIEW_ZOOM = 1.7 / metrics.lineHeight;
+const MIN_CHANGED_PIXELS = 200;
+const MIN_SEAM_COLS = 30;
+const MIN_PANEL_PX = 100;
+const MIN_INK_TO_MEASURE = 0.1;
+const MIN_INK_KEPT = 0.6;
 
-/** Put the camera on the target panel, and pick the target on the first call. */
 const place = async () =>
   page.evaluate((zoom) => {
     const app = window.__sanity.app;
@@ -57,7 +38,7 @@ const place = async () =>
       window.__sanity.target = f.node.path;
       return;
     }
-  }, ZOOM);
+  }, TOKEN_BAR_ZOOM);
 
 await place();
 await settled(page);
@@ -71,9 +52,6 @@ if (!target) {
 }
 console.log(`editing ${target}`);
 
-// Build a version of the file with a run of lines cut out of the middle. A
-// real removal, through the same payload shape the backend produces, so what
-// the diff sees is what it would see from the watcher.
 await page.evaluate(() => {
   window.__sanity.spliceOf = (path, from, count) => {
     const d = window.__sanity.app.scene.files.get(path).data;
@@ -83,39 +61,30 @@ await page.evaluate(() => {
   };
 });
 
-// Placed again: between the first call and here the fixture finishes loading
-// its text, which reopens the scene and refits the camera.
 await place();
 await settled(page);
 await frameOnScreen(page);
 const before = await page.screenshot({ type: 'png' });
 
-// Cut eight lines out of the middle and watch what happens.
-//
-// Not out of the exact middle. A pure deletion leaves its mark on the one line
-// the removed run used to sit above, and the band is drawn across that line's
-// text, so how many pixels it covers is how long that line is. Cutting at the
-// centre of this file landed the seam on a closing brace, five columns wide,
-// and the check failed on sixteen pixels while the band was drawn exactly as
-// intended. It was measuring the length of an arbitrary line of vendored code.
-// So the cut moves to the nearest position whose seam line has something on
-// it, and the width it asserts on is a width it chose.
 const CUT = 8;
 const seam = await page.evaluate(
-  ([path, count]) => {
+  ([path, count, minCols]) => {
     const cols = window.__sanity.app.scene.files.get(path).data.lineCols;
     const mid = Math.floor(cols.length / 2);
     for (let d = 0; d < mid - count - 1; d++) {
       for (const from of [mid + d, mid - d]) {
         if (from < 1 || from + count >= cols.length) continue;
-        if (cols[from + count] >= 30) return { from, cols: cols[from + count] };
+        if (cols[from + count] >= minCols) return { from, cols: cols[from + count] };
       }
     }
     return { from: mid, cols: cols[mid + count] };
   },
-  [target, CUT],
+  [target, CUT, MIN_SEAM_COLS],
 );
-console.log(`cutting ${CUT} lines at ${seam.from}, seam lands on a line of ${seam.cols} columns`);
+console.log(
+  `cutting ${CUT} lines near the middle at ${seam.from}, where the seam lands on a line of ${seam.cols} columns`
+    + ` (the nearest with at least ${MIN_SEAM_COLS}, so the band has a width to measure)`,
+);
 
 const started = await page.evaluate(([path, mid, count]) => {
   const app = window.__sanity.app;
@@ -126,8 +95,6 @@ const started = await page.evaluate(([path, mid, count]) => {
   return {
     linesBefore,
     linesAfter: next.lineCount,
-    // Still the old content: the removal plays against the version the removed
-    // lines belong to.
     showing: f.data.lineCount,
     phase: f.change?.phase ?? null,
     removed: f.change?.removedRows.length ?? 0,
@@ -151,14 +118,12 @@ if (started.showing !== started.linesBefore) {
   console.log('ok    the old content is still on screen while its lines leave');
 }
 
-// The removal has to be visible.
 await frameOnScreen(page);
 const removing = await page.screenshot({ type: 'png' });
 const removeDiff = pixelDiff(decodePng(before), decodePng(removing));
-if (removeDiff < 200) fail(`the removal moved only ${removeDiff} pixels`);
+if (removeDiff < MIN_CHANGED_PIXELS) fail(`the removal moved only ${removeDiff} pixels`);
 else console.log(`ok    the removal is on screen (${removeDiff} pixels)`);
 
-// Then the content swaps and the new lines arrive.
 await page.waitForFunction(
   (path) => window.__sanity.app.scene.files.get(path)?.change?.phase === 'add',
   target,
@@ -186,7 +151,7 @@ if (rest.lines !== started.linesAfter) fail('the file did not end up as the new 
 
 await frameOnScreen(page);
 const after = await page.screenshot({ type: 'png' });
-if (pixelDiff(decodePng(removing), decodePng(after)) < 200) {
+if (pixelDiff(decodePng(removing), decodePng(after)) < MIN_CHANGED_PIXELS) {
   fail('the picture at rest is the same as during the removal');
 } else {
   console.log('ok    the end state differs from the removal');
@@ -200,7 +165,6 @@ const marksOf = (path) =>
     return { marked: n, state: f.state, since: f.since, changed: window.__sanity.app.changedCount() };
   }, path);
 
-// The lines that arrived keep a mark once the animation is over.
 const marked = await marksOf(target);
 console.log(
   `${marked.marked} lines marked, panel state ${marked.state}, ` +
@@ -212,19 +176,7 @@ if (marked.marked === 0) {
   console.log('ok    the changed lines keep a band after the animation');
 }
 
-// And it has to be on screen, not only in the data.
-//
-// The camera goes to the marked row, and the diff is restricted to it. Two
-// things were wrong with comparing whole screenshots from where the camera
-// happened to be. A change relayouts the project, so the panel does not stay
-// put; and a panel taller than the viewport shows only a band of its rows,
-// while a pure deletion marks the single line the removed run sat above, which
-// is wherever it is. Centred on the panel, that line was off screen: the
-// check read 57 pixels of frame-to-frame noise against a bar of 200 and
-// reported a band that was drawn exactly as intended. The row's world
-// position comes from the renderer's own row mapping rather than from
-// arithmetic repeated here, which would drift the moment the layout changes.
-const rect = await page.evaluate(([path, zoom]) => {
+const rect = await page.evaluate(([path, zoom, lineHeight]) => {
   const app = window.__sanity.app;
   const sc = app.scene;
   const f = sc.files.get(path);
@@ -245,13 +197,8 @@ const rect = await page.evaluate(([path, zoom]) => {
   const dpr = app.cam.dpr;
   const [px] = app.cam.worldToScreen(f.node.x, f.node.y);
   const [, ry] = app.cam.worldToScreen(f.node.x, sc.riY);
-  // The camera works in canvas coordinates and a screenshot is of the whole
-  // window, so the canvas origin has to be added. Without it the rect sat 34
-  // pixels too high, the height of the toolbar, and the check read zero while
-  // the band was on screen one row below the window it was looking at.
   const box = document.querySelector('canvas').getBoundingClientRect();
-  // The marked line and the row below it, since a wrapped line keeps its band
-  // on every row it occupies.
+  const markedLineAndWrapRow = 2;
   return {
     line,
     row,
@@ -259,20 +206,16 @@ const rect = await page.evaluate(([path, zoom]) => {
     x: (box.x + px) * dpr,
     y: (box.y + ry - 2) * dpr,
     w: f.node.w * app.cam.zoom * dpr,
-    // Two rows tall. From the zoom just set rather than from the renderer's
-    // stats, which describe the frame before it.
-    h: (2 * 14 * zoom + 4) * dpr,
+    h: (markedLineAndWrapRow * lineHeight * zoom + 4) * dpr,
   };
-}, [target, ZOOM]);
+}, [target, TOKEN_BAR_ZOOM, metrics.lineHeight]);
 await settled(page);
 await frameOnScreen(page);
 console.log(
   `marked line ${rect.line} is row ${rect.row} of column ${rect.col}, ` +
     `${Math.round(rect.w)} by ${Math.round(rect.h)} pixels on screen`,
 );
-if (rect.w < 100) {
-  // Says which of the two failures this is: a band that is not drawn, or a
-  // camera that is not where the measurement thinks it is.
+if (rect.w < MIN_PANEL_PX) {
   fail(`the panel is only ${Math.round(rect.w)} pixels wide, so the camera did not stay put`);
 }
 const withMarks = await page.screenshot({ type: 'png' });
@@ -292,18 +235,15 @@ await page.evaluate(([path, saved]) => {
   f.state = saved.wasState;
 }, [target, withoutMarks]);
 const markPixels = pixelDiff(decodePng(withMarks), decodePng(bare), 20, rect);
-if (markPixels < 200) fail(`the marks moved only ${markPixels} pixels inside the panel`);
+if (markPixels < MIN_CHANGED_PIXELS) fail(`the marks moved only ${markPixels} pixels inside the panel`);
 else console.log(`ok    the marks are on screen (${markPixels} pixels inside the panel)`);
 
-// They are held for a few seconds and then go, so an old change cannot be
-// mistaken for a new one.
 const faded = await page.evaluate(async (path) => {
   const f = window.__sanity.app.scene.files.get(path);
-  // Past the end of the window, which recency.ts owns.
-  f.since = 1e6;
-  // A few frames, because the decay is per frame and the clearing happens on
-  // the frame that finds the panel cold.
-  for (let i = 0; i < 6 && f.state !== 0; i++) {
+  const longPastRecency = 1e6;
+  f.since = longPastRecency;
+  const framesToCool = 6;
+  for (let i = 0; i < framesToCool && f.state !== 0; i++) {
     await new Promise((r) => requestAnimationFrame(r));
   }
   await new Promise((r) => requestAnimationFrame(r));
@@ -317,37 +257,21 @@ if (faded.left !== 0 || faded.state !== 0) {
   console.log('ok    the marks clear when the panel goes cold');
 }
 
-// --- a change big enough to force a relayout still shows ---
-//
-// The case that was silently broken. A file whose new content does not fit its
-// panel cannot be updated in place, so the treemap runs again, and the signal
-// used to be lost on the way: the glow is set when a change is applied and the
-// relayout path applied none. Measured on a real project, inserting eight
-// lines into a 2263 line file showed nothing at all, and so did an edit that
-// pushed one wrapped line over by four characters.
+console.log('\na change that does not fit its panel, applied through a relayout');
 const grown = await page.evaluate(async (path) => {
   const app = window.__sanity.app;
   const f = app.scene.files.get(path);
   const d = f.data;
-  // Twice the file, which no panel sized for one copy can hold.
   const n = d.lineCount;
-  const next = window.__check.payload(d, [...Array(n).keys(), ...Array(n).keys()]);
+  const doubled = window.__check.payload(d, [...Array(n).keys(), ...Array(n).keys()]);
 
-  const fits = app.fitsInPlace(path, next);
+  const fits = app.fitsInPlace(path, doubled);
   let relayouts = 0;
-  const structural = await app.applyBatch(
-    [[path, next]],
-    [],
-    async () => {
-      relayouts++;
-      // The app's own relayout, which keeps the scene and the camera. The
-      // `__sanity.relayout` helper builds a fresh scene instead, which is what
-      // scripts/stability-check.mjs wants and the opposite of what a save
-      // should do.
-      await app.relayout();
-    },
-    true,
-  );
+  const relayoutKeepingScene = async () => {
+    relayouts++;
+    await app.relayout();
+  };
+  const structural = await app.applyBatch([[path, doubled]], [], relayoutKeepingScene, true);
   const after = app.scene.files.get(path);
   return { fits, structural, relayouts, since: after.since };
 }, target);
@@ -366,7 +290,6 @@ if (grown.fits) {
   console.log('ok    a change that forces a relayout still glows');
 }
 
-// And once the animation is over it leaves marks, the same as an in-place one.
 await page
   .waitForFunction((p) => !window.__sanity.app.scene.files.get(p).change, target, { timeout: 30000 })
   .catch(() => {});
@@ -379,7 +302,7 @@ if (marks.marked === 0 || marks.changed === 0) {
   console.log('ok    and it leaves the same line marks an in-place change would');
 }
 
-// A file that has just appeared arrives marked in full rather than neutral.
+console.log('\na file that has just been created');
 const created = await page.evaluate((path) => {
   const app = window.__sanity.app;
   const f = app.scene.files.get(path);
@@ -400,31 +323,15 @@ if (created.marked !== created.of || created.since !== 0 || created.recent < 1) 
   console.log(`ok    a new file arrives with all ${created.of} lines marked, and flashing`);
 }
 
-// --- and the panel still has its content afterwards, at the zoom it is
-// watched at ---
-//
-// This is where a change used to make a file vanish. `pushOverview` took the
-// line count from the layout node rather than from the data, so a file that
-// had lost lines was indexed past the end of its own row table: undefined,
-// then NaN through every coordinate, then a panel that drew nothing and never
-// came back. Nothing in the state was wrong, which is why it is measured in
-// pixels, and it only shows at the overview zoom, which is why it is measured
-// there rather than where the bands are.
-// A file of its own, untouched by everything above: what is measured here
-// needs a panel whose layout still matches its content, and `target` has been
-// doubled and re-marked by now, which left it larger than its own node rather
-// than smaller. That is the opposite of the case, and the first version of
-// this check passed with the bug reinstated because of it.
-const other = await page.evaluate(() => {
+console.log('\nan untouched file cut to fewer lines than its layout, in pixels at the overview zoom');
+const other = await page.evaluate((overviewZoom) => {
   const app = window.__sanity.app;
   const f = [...app.scene.files.values()]
     .filter((x) => !x.node.stub && x.data.lineCount > 150 && x.node.lineCount === x.data.lineCount)
     .sort((a, b) => b.data.lineCount - a.data.lineCount)[0];
   if (!f) return null;
   const path = f.node.path;
-  // The zoom this app is meant to be watched at: a line under two pixels,
-  // where a panel is its overview texture and nothing else.
-  app.cam.zoom = 1.7 / 14;
+  app.cam.zoom = overviewZoom;
   app.cam.x = f.node.x + f.node.w / 2;
   app.cam.y = f.node.y + f.node.h / 2;
   app.invalidate();
@@ -435,7 +342,7 @@ const other = await page.evaluate(() => {
     lines: f.data.lineCount,
     x: Math.round(sx), y: Math.round(sy), w: Math.round(ex - sx), h: Math.round(ey - sy),
   };
-});
+}, OVERVIEW_ZOOM);
 if (!other) {
   fail('no untouched panel was found, so the overview case is untested');
 } else {
@@ -457,8 +364,9 @@ if (!other) {
     app.touch(path, window.__sanity.spliceOf(path, Math.floor(f.data.lineCount / 2), count));
     return { node: f.node.lineCount, data: f.change?.pending?.lineCount ?? f.data.lineCount };
   }, [other.path, CUT]);
-  // Past the whole gesture, so what is measured is the panel at rest.
-  await page.waitForTimeout(1600);
+  await page
+    .waitForFunction((p) => !window.__sanity.app.scene.files.get(p).change, other.path, { timeout: 30000 })
+    .catch(() => {});
   await settled(page);
   await frameOnScreen(page);
   const inkAfter = (await ink(page, clip)).ink;
@@ -467,13 +375,11 @@ if (!other) {
       `panel drawn; after cutting ${CUT} it is ${shrink.data} lines in a node of ${shrink.node}, ` +
       `${(inkAfter * 100).toFixed(1)}% drawn`,
   );
-  // The condition the bug needs: fewer lines than the layout it still sits in.
-  // Without it this measures nothing, so it is asserted rather than assumed.
   if (shrink.node <= shrink.data) {
     fail(`the file is not smaller than its layout (node ${shrink.node}, data ${shrink.data})`);
-  } else if (inkBefore < 0.1) {
+  } else if (inkBefore < MIN_INK_TO_MEASURE) {
     fail(`the panel was ${(inkBefore * 100).toFixed(1)}% drawn to begin with, so this proves nothing`);
-  } else if (inkAfter < inkBefore * 0.6) {
+  } else if (inkAfter < inkBefore * MIN_INK_KEPT) {
     fail(
       `the panel lost its content: ${(inkBefore * 100).toFixed(1)}% drawn before the cut, ` +
         `${(inkAfter * 100).toFixed(1)}% after`,
