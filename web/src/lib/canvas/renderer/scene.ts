@@ -22,6 +22,7 @@ import { diffLines, seams, signatures, type Seam, type Signature } from '$lib/ca
 import { languageTint, lodWeights, spanBarHeight } from '$lib/canvas/lod';
 import { familyColours, FAMILY_COUNT, familyOf, familyTints } from '$lib/canvas/language';
 import { flashAt, markStep, recent } from '$lib/canvas/recency';
+import { NO_RUN, rowRuns } from '$lib/canvas/rowruns';
 import { bandColour, dirColours, lerp, rgb } from '$lib/canvas/colour';
 import { UiInk, type Palette } from '$lib/theme';
 import { Kind, LineState, spanCol, spanKind, spanLen, type FileData } from '$lib/canvas/data/wire';
@@ -3175,6 +3176,10 @@ export class Scene {
 
   /** Reused by `visibleRuns`, which yields it rather than a fresh tuple: the
    *  consumers destructure it immediately and none of them keeps it. */
+  private bandKeys = new Int32Array(0);
+  private markKeys = new Int32Array(0);
+  private runs: number[] = [];
+  private cracks: number[] = [];
   private runTuple: [number, number, number, number] = [0, 0, 0, 0];
 
   /**
@@ -3231,8 +3236,11 @@ export class Scene {
     const line = lineAtRow(f.rows, row);
     this.riLine = line;
     this.riWrap = row - f.rows[line];
-    this.riY =
-      f.node.y + textOriginY + (row - column * f.node.geom.linesPerColumn) * metrics.lineHeight;
+    this.riY = this.rowY(f, row, column);
+  }
+
+  private rowY(f: SceneFile, row: number, column: number): number {
+    return f.node.y + textOriginY + (row - column * f.node.geom.linesPerColumn) * metrics.lineHeight;
   }
 
   private pushSpans(
@@ -3693,45 +3701,64 @@ export class Scene {
     // up at all.
     const thick = Math.max(GAP_PX / zoom, metrics.lineHeight * GAP_OF_LINE);
 
+    const lh = metrics.lineHeight;
     for (const [c, colX, firstRow, lastRow] of this.visibleRuns(f, vx0, vy0, vx1, vy1)) {
+      const n = lastRow - firstRow + 1;
+      this.growKeys(n);
+      const bands = this.bandKeys;
+      const marks = this.markKeys;
+      const cracks = this.cracks;
+      cracks.length = 0;
       for (let row = firstRow; row <= lastRow; row++) {
         this.rowInfo(f, row, c);
-        const line = this.riLine;
-        const wrap = this.riWrap;
-        const y = this.riY;
-        const st = f.data.lineState[line];
-        if (st === LineState.Unchanged) continue;
-        const color = this.changeColour(st);
-
+        const st = f.data.lineState[this.riLine];
+        let band = NO_RUN;
+        let mark = NO_RUN;
         if (st === LineState.GapAbove || st === LineState.GapBelow) {
           // On the row that carries the edge in question: the first row of the
           // line for a gap above it, the last for a gap below it. A wrapped
           // line has several rows and the gap is at one boundary, not at each.
           const below = st === LineState.GapBelow;
-          const rows = f.rows[line + 1] - f.rows[line];
-          if (below ? wrap !== rows - 1 : wrap !== 0) continue;
-          const edge = below ? y + metrics.lineHeight : y;
-          // Through the margin as well, so it reads as a cut across the column
-          // rather than as an underline belonging to the code.
-          this.pushRect(
-            this.fgRects, colX - w - 1, edge - thick / 2, colW + w + 1, thick,
-            color, 0.9 * fade, 0, 0,
-          );
-          continue;
+          const rows = f.rows[this.riLine + 1] - f.rows[this.riLine];
+          if (below ? this.riWrap === rows - 1 : this.riWrap === 0) {
+            cracks.push(below ? this.riY + lh : this.riY, this.changeColour(st));
+          }
+        } else if (st !== LineState.Unchanged) {
+          // The band covers every row a wrapped line occupies: the change is
+          // the whole line, however many rows it takes to show it.
+          band = this.changeColour(st);
+          // One marker per source line, on its first row: a wrapped line is
+          // one change, not three.
+          if (this.riWrap === 0) mark = band;
         }
-
-        // The band covers every row a wrapped line occupies: the change is the
-        // whole line, however many rows it takes to show it.
-        this.pushBand(colX, y, colW, color, BAND_MIX * fade, over);
-
-        // One marker per source line, on its first row: a wrapped line is one
-        // change, not three.
-        if (wrap !== 0) continue;
+        bands[row - firstRow] = band;
+        marks[row - firstRow] = mark;
+      }
+      const runs = rowRuns(bands, n, this.runs);
+      for (let r = 0; r < runs.length; r += 3) {
+        const from = firstRow + runs[r];
+        this.pushBand(colX, this.rowY(f, from, c), colW, (runs[r + 1] - runs[r]) * lh, runs[r + 2], BAND_MIX * fade, over);
+      }
+      rowRuns(marks, n, runs);
+      for (let r = 0; r < runs.length; r += 3) {
+        const from = firstRow + runs[r];
+        this.pushRun(this.fgRects, colX - w - 1, this.rowY(f, from, c), w, (runs[r + 1] - runs[r]) * lh, runs[r + 2], 0.85 * fade);
+      }
+      for (let k = 0; k < cracks.length; k += 2) {
+        // Through the margin as well, so it reads as a cut across the column
+        // rather than as an underline belonging to the code.
         this.pushRect(
-          this.fgRects, colX - w - 1, y, w, metrics.lineHeight, color, 0.85 * fade, 0, 0,
+          this.fgRects, colX - w - 1, cracks[k] - thick / 2, colW + w + 1, thick,
+          cracks[k + 1], 0.9 * fade, 0, 0,
         );
       }
     }
+  }
+
+  private growKeys(n: number): void {
+    if (this.bandKeys.length >= n) return;
+    this.bandKeys = new Int32Array(n * 2);
+    this.markKeys = new Int32Array(n * 2);
   }
 
   /**
@@ -3777,7 +3804,7 @@ export class Scene {
   }
 
   /**
-   * One row of a change band, `mix` strong in `colour`.
+   * A run of rows of a change band, `mix` strong in `colour`.
    *
    * Behind the code where the code is drawn: a luminance step on the panel's
    * own ground, see `bandColour`, so the text on it keeps its contrast. Over
@@ -3785,16 +3812,25 @@ export class Scene {
    * an alpha, because behind the texture it would show only between the
    * texels of ink, and at that zoom there is no text to keep legible.
    */
-  private pushBand(x: number, y: number, w: number, colour: number, mix: number, over: boolean): void {
+  private pushBand(
+    x: number, y: number, w: number, h: number, colour: number, mix: number, over: boolean,
+  ): void {
     if (mix <= 0.004) return;
     if (over) {
-      this.pushRect(this.fgRects, x, y, w, metrics.lineHeight, colour, Math.min(1, mix * OVER_ALPHA), 0, 0);
+      this.pushRun(this.fgRects, x, y, w, h, colour, Math.min(1, mix * OVER_ALPHA));
     } else {
-      this.pushRect(
-        this.bgRects, x, y, w, metrics.lineHeight,
-        bandColour(this.pal.surface.panelBg, colour, mix), 1, 0, 0,
-      );
+      this.pushRun(this.bgRects, x, y, w, h, bandColour(this.pal.surface.panelBg, colour, mix), 1);
     }
+  }
+
+  private pushRun(
+    b: InstanceBuffer, x: number, y: number, w: number, h: number, fill: number, fillA: number,
+  ): void {
+    const rows = h / metrics.lineHeight;
+    const pixelRows = Math.max(1, h * this.tf.scale * Math.abs(this.pixels[1]));
+    const layers = Math.max(1, rows / pixelRows);
+    const t = this.tf.alpha;
+    this.pushRect(b, x, y, w, h, fill, (1 - (1 - fillA * t) ** layers) / t, 0, 0);
   }
 
   /**
@@ -3816,7 +3852,6 @@ export class Scene {
     if (!ch) return;
     const [vx0, vx1] = [-Infinity, Infinity];
     const colW = columnWidth(f.node.geom);
-    const g = f.node.geom;
 
     // Not its turn yet.
     if (ch.t < 0) return;
@@ -3832,16 +3867,19 @@ export class Scene {
       ? CHANGE_MIX * (1 - e)
       : BAND_MIX + (CHANGE_MIX - BAND_MIX) * (1 - e);
     for (const [c, colX, firstRow, lastRow] of this.visibleRuns(f, vx0, vy0, vx1, vy1)) {
+      const n = lastRow - firstRow + 1;
+      this.growKeys(n);
+      const keys = this.bandKeys;
+      keys.fill(NO_RUN, 0, n);
       for (const line of rows) {
-        // Every screen row this source line occupies.
-        const from = f.rows[line];
-        const to = line + 1 <= f.data.lineCount ? f.rows[line + 1] : from + 1;
-        for (let row = from; row < to; row++) {
-          if (row < firstRow || row > lastRow) continue;
-          const y = f.node.y + textOriginY + (row - c * g.linesPerColumn) * metrics.lineHeight;
-          // Pushed after the standing bands, so a change overrides one.
-          this.pushBand(colX, y, colW, colour, mix, over);
-        }
+        const from = Math.max(f.rows[line], firstRow);
+        const to = Math.min(line + 1 <= f.data.lineCount ? f.rows[line + 1] : f.rows[line] + 1, lastRow + 1);
+        if (to > from) keys.fill(colour, from - firstRow, to - firstRow);
+      }
+      const runs = rowRuns(keys, n, this.runs);
+      for (let r = 0; r < runs.length; r += 3) {
+        // Pushed after the standing bands, so a change overrides one.
+        this.pushBand(colX, this.rowY(f, firstRow + runs[r], c), colW, (runs[r + 1] - runs[r]) * metrics.lineHeight, colour, mix, over);
       }
     }
   }
