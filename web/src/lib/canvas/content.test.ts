@@ -29,7 +29,7 @@ describe('the cases of find_in_text in crates/sanity-core/src/find.rs', () => {
   });
 
   test('columns are characters, not bytes', () => {
-    assert.deepEqual(findInText('übüb x', 'x', 10).at, [0, 5]);
+    assert.deepEqual(findInText('\u00fcb\u{1f600}b x', 'x', 10).at, [0, 5]);
   });
 
   test('the cap counts what it leaves out', () => {

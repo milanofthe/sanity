@@ -27,7 +27,7 @@ export function findInText(
     for (;;) {
       const found = lower.indexOf(needleLower, from);
       if (found < 0) break;
-      if (at.length / 2 < cap) at.push(line, found);
+      if (at.length / 2 < cap) at.push(line, [...s.slice(0, found)].length);
       else more++;
       from = found + needleLower.length;
     }
