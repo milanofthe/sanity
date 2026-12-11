@@ -512,6 +512,8 @@ export class Scene {
    *  rasterising for a view somebody is looking at, not for one being flown
    *  through. */
   private cameraStill = false;
+  private zoomedAt = 0;
+  private zoomStill = false;
   private progSpan: WebGLProgram;
   private progGlyph: WebGLProgram;
   private uRect: Record<string, WebGLUniformLocation | null>;
@@ -1348,7 +1350,7 @@ export class Scene {
     }
     this.show(f, w.data, w.rows);
     f.ready = true;
-    this.invalidateTiles(f);
+    if (w.base) this.invalidateTiles(f);
     this.onChange?.();
   }
 
@@ -1399,7 +1401,11 @@ export class Scene {
   /** Detail this view asked for and has not got yet: overview levels still
    *  to be written, or tiles still to be made. */
   detailPending(): boolean {
-    return this.streamPending || this.tilesPending || this.detailWrites > 0;
+    return this.streaming() || this.tilesPending;
+  }
+
+  private streaming(): boolean {
+    return this.streamPending || this.detailWrites > 0;
   }
 
   /** Overviews still out on a worker, other than detail streaming in. */
@@ -1790,6 +1796,8 @@ export class Scene {
     const moving =
       cam.x !== this.camWas.x || cam.y !== this.camWas.y || cam.zoom !== this.camWas.zoom;
     if (moving) this.movedAt = clock.now();
+    if (cam.zoom !== this.camWas.zoom) this.zoomedAt = clock.now();
+    this.zoomStill = clock.now() - this.zoomedAt >= REST_QUIET_MS;
     // At rest only once it has stayed there a moment, not in the first frame
     // without movement. Input arrives at its own rate rather than once per
     // frame, and anything else that keeps the loop going, detail streaming in
@@ -2761,7 +2769,7 @@ export class Scene {
     if (need < BASE_LEVEL && (!f.detail || f.detail.level > need)) {
       if (this.baking || this.restDrawing) this.bakeLacking = true;
       const s = zoom * this.tf.scale;
-      this.wanted.ask(f, need, n.w * n.h * s * s);
+      if (this.zoomStill) this.wanted.ask(f, need, n.w * n.h * s * s);
     }
     const slot = f.detail ?? f.slot;
     const b = this.overviewBuffer(slot.classIdx, slot.chunkIdx);
@@ -2991,7 +2999,7 @@ export class Scene {
       // Drawn again once the detail it lacked has had time to arrive, as the
       // tiles are; see TILE_RETRY_MS.
       const now = performance.now();
-      if (r && r.lacking && r.retries < TILE_RETRIES && !this.streamPending
+      if (r && r.lacking && r.retries < TILE_RETRIES && !this.streaming()
         && now - r.renderedAt >= TILE_RETRY_MS) {
         r.retries++;
         this.damageRest();
@@ -3113,7 +3121,7 @@ export class Scene {
         // on thirty thousand files.
         if (t?.lacking && t.retries < TILE_RETRIES) {
           waiting = true;
-          if (!this.streamPending && now - t.renderedAt >= TILE_RETRY_MS) {
+          if (!this.streaming() && now - t.renderedAt >= TILE_RETRY_MS) {
             t.retries++;
             t.dirty = true;
           }
