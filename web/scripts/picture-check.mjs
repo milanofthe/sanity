@@ -1,21 +1,6 @@
-// Whether a picture at rest is drawn crisp: its source averaged down to the
-// exact pixels it covers, and put on the pixel grid.
-//
-// The reference is computed here, from the source file, by the same rule the
-// renderer is meant to follow: every screen pixel the area-weighted average of
-// the source pixels under it, composited on the paper the canvas puts under a
-// translucent picture. What is on screen is compared against it, pixel for
-// pixel, at the position the renderer says it drew the picture at.
-//
-// Before this rule the picture was decoded to a power of two by the browser
-// and scaled onto the screen at a fractional position, and the result depended
-// on the engine: grainy in WebKit, soft in Chromium, and off by a pixel in
-// both. Measured against a Lanczos reference, WebKit was twice as far off.
-//
-// Run at dpr 1, so a screenshot clip in CSS pixels is a clip in device pixels.
 import { readFileSync } from 'node:fs';
 import { decodePng } from './png.mjs';
-import { base, canvasBox, frameOnScreen, launch, settled } from './browser.mjs';
+import { base, canvasBox, frameOnScreen, launch, openDemo, settled } from './browser.mjs';
 
 const NAMES = [
   'linear_feedback_blockdiagram_g.png',
@@ -23,18 +8,13 @@ const NAMES = [
   'stick_slip_blockdiagram_g.png',
 ];
 
-/**
- * Largest mean difference from the reference, per channel, 0 to 255.
- *
- * Measured with the rule in place: 0.02 to 0.05, in Chromium and WebKit alike,
- * the rest being the GPU's bilinear sub-samples against an exact area average.
- * Decoded to a power of two by the browser and scaled onto the screen, as
- * before, it was 1.30 to 5.61 in Chromium and 1.67 to 13.72 in WebKit.
- */
-const LIMIT = 0.5;
+const ROUNDING_TO_8_BITS = 0.5;
+const DPR_WHERE_CSS_CLIP_IS_DEVICE_CLIP = 1;
+const SHOWN_AT_SHARE_OF_VIEW = [0.5, 0.25];
+const SVG_SHOWN_AT_SHARE_OF_VIEW = [0.05, 0.3];
+const MAX_FRAMES_UNTIL_EXACT = 100;
 
-/** Area-weighted average of `src` down to `dw` by `dh`, over `paper`. */
-function reference(src, dw, dh, paper) {
+function areaAverageOverPaper(src, dw, dh, paper) {
   const sx = src.width / dw;
   const sy = src.height / dh;
   const out = new Float64Array(dw * dh * 3);
@@ -73,37 +53,33 @@ function reference(src, dw, dh, paper) {
 }
 
 const browser = await launch();
-const page = await browser.newPage({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: 1 });
-await page.addInitScript(() => {
+const page = await browser.newPage({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: DPR_WHERE_CSS_CLIP_IS_DEVICE_CLIP });
+await page.addInitScript((maxFrames) => {
   window.__showPicture = async (f, frac) => {
     const app = window.__sanity.app;
     app.cam.zoom = (app.cam.vw * frac) / f.w;
     app.cam.x = f.x + f.w / 2;
     app.cam.y = f.y + f.h / 2;
     app.invalidate();
-    // Until the exact version has been made and has faded in all the way.
-    // A fixed wait was not enough in WebKit, which took 620 ms to make it,
-    // and a screenshot mid-fade measures the level it is fading from. The
-    // one from the zoom before is exact too, for the size it was.
     const mine = () => app.scene.imageDraws.find(
       (d) => d.x >= f.x - 1 && d.x < f.x + f.w && d.y >= f.y - 1 && d.y < f.y + f.h,
     );
-    for (let t = 0; t < 100; t++) {
+    for (let t = 0; t < maxFrames; t++) {
       app.invalidate();
       await new Promise((q) => requestAnimationFrame(() => requestAnimationFrame(q)));
       const d = mine();
-      if (d && (d.exact ?? true) && (d.mix ?? 1) >= 1 && !app.scene.media.fading?.()) break;
+      const exactAndFadedIn = d && (d.exact ?? true) && (d.mix ?? 1) >= 1 && !app.scene.media.fading?.();
+      if (exactAndFadedIn) break;
       await new Promise((q) => setTimeout(q, 50));
     }
     return mine();
   };
-});
-await page.goto(`${base}/?demo=pathsim`, { waitUntil: 'load' });
-await page.waitForFunction(() => (document.querySelector('footer')?.textContent ?? '').includes('files'), null, { timeout: 60000 });
+}, MAX_FRAMES_UNTIL_EXACT);
+await openDemo(page, 'pathsim');
 await settled(page);
 
 let failures = 0;
-for (const frac of [0.5, 0.25]) {
+for (const frac of SHOWN_AT_SHARE_OF_VIEW) {
   for (const name of NAMES) {
     const r = await page.evaluate(async ([name, frac]) => {
       const app = window.__sanity.app;
@@ -116,8 +92,6 @@ for (const frac of [0.5, 0.25]) {
       const left = Math.round((cam.vw / 2 - cam.x * cam.zoom) * cam.dpr + d.x * s);
       const top = Math.round((cam.vh / 2 - cam.y * cam.zoom) * cam.dpr + d.y * s);
       const hex = app.scene.pal.surface.paper;
-      // A renderer from before exact pictures has no texture size to report;
-      // then the rect as it lands on the grid.
       const w = d.tw ?? Math.round((d.x + d.w) * s) - Math.round(d.x * s);
       const h = d.th ?? Math.round((d.y + d.h) * s) - Math.round(d.y * s);
       return {
@@ -137,13 +111,12 @@ for (const frac of [0.5, 0.25]) {
     });
     const shot = decodePng(raw);
     const src = decodePng(readFileSync(`web/public/demo/pathsim/media/${r.path}`));
-    const ref = reference(src, r.w, r.h, r.paper);
-    // Interior only: the outermost pixel row and column meet the panel's own
-    // edge, which is the panel's to draw.
+    const ref = areaAverageOverPaper(src, r.w, r.h, r.paper);
+    const panelEdgePx = 1;
     let sum = 0;
     let n = 0;
-    for (let y = 1; y < r.h - 1; y++) {
-      for (let x = 1; x < r.w - 1; x++) {
+    for (let y = panelEdgePx; y < r.h - panelEdgePx; y++) {
+      for (let x = panelEdgePx; x < r.w - panelEdgePx; x++) {
         const o = (y * shot.width + x) * 4;
         const k = (y * r.w + x) * 3;
         sum += Math.abs(shot.data[o] - ref[k]) + Math.abs(shot.data[o + 1] - ref[k + 1])
@@ -152,24 +125,20 @@ for (const frac of [0.5, 0.25]) {
       }
     }
     const err = sum / n;
-    const bad = !r.exact || err > LIMIT;
+    const bad = !r.exact || err > ROUNDING_TO_8_BITS;
     console.log(
       `${bad ? 'FAIL' : 'ok  '}  ${String(frac).padEnd(4)} ${name.padEnd(40)} ${r.w}x${r.h}` +
-        ` ${r.exact ? 'drawn 1:1' : 'SCALED'}, ${err.toFixed(2)} off the area average`,
+        ` ${r.exact ? 'drawn 1:1' : 'SCALED'}, ${err.toFixed(2)} off the area average over the paper, at most ${ROUNDING_TO_8_BITS}, the rounding to 8 bits`,
     );
     if (bad) failures++;
   }
 }
 
-// A drawing: an SVG has no pixels of its own, so it is drawn at exactly the
-// size it is shown at rather than scaled from some resolution. Before, it was
-// handed to the browser's image decoder like a PNG, which cannot read one, and
-// every SVG in a project stayed an empty placeholder.
-// rapidfem, of the demos `npm run demo` makes, is the one with an SVG in it.
-await page.goto(`${base}/?demo=rapidfem`, { waitUntil: 'load' });
+const DEMO_WITH_AN_SVG = 'rapidfem';
+await page.goto(`${base}/?demo=${DEMO_WITH_AN_SVG}`, { waitUntil: 'load' });
 await page.waitForFunction(() => (document.querySelector('footer')?.textContent ?? '').includes('files'), null, { timeout: 60000 });
 await settled(page);
-for (const frac of [0.05, 0.3]) {
+for (const frac of SVG_SHOWN_AT_SHARE_OF_VIEW) {
   const v = await page.evaluate(async (frac) => {
     const app = window.__sanity.app;
     const m = app.scene.media;

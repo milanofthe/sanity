@@ -1,27 +1,8 @@
-// The directory labels and the breadcrumb; see dirlabels.ts and `drawLabels`
-// in scene.ts.
-//
-//   whole view   the directories are named: a label for each large one, none
-//                overlapping, each a tab in its directory's corner, on the
-//                device pixel the frame's corner is on, and actually drawn,
-//                which is measured against the same frame with them off.
-//   inside       zoomed into a directory, the breadcrumb names the ones the
-//                view is inside of, outermost first.
-//   click        a label takes the camera to its directory.
-//   cost         the label pass is a small part of a frame, on the demo and
-//                on ten thousand files.
 import { base, canvasBox, canvasShot, launch, pixelDiff, settled } from './browser.mjs';
 
-/** Labels the whole view of pathsim has at least: its four top-level parts
- *  and a few below them. Measured 11. */
 const MIN_LABELS = 8;
-/** Share of a plate's pixels the label changes, at least: the text, and the
- *  code the tab covers. Measured 0.71 for the weakest; with nothing drawn it
- *  is 0. */
 const MIN_DRAWN = 0.12;
-/** Milliseconds the label pass may take on the CPU. Measured under 0.1 on
- *  the demo and 0.1 at ten thousand files. */
-const MAX_MS = 1.5;
+const MAX_LABEL_PASS_MS = 1.5;
 
 let failures = 0;
 const report = (ok, text) => {
@@ -37,7 +18,6 @@ const open = async (query) => {
   await page.waitForFunction(() => Boolean(window.__sanity?.app?.layout), null, { timeout: 600000 });
   await settled(page, 600000);
   await page.evaluate(async () => {
-    // An option, off by default.
     window.__sanity.app.setDirLabels(true);
     window.__sanity.app.fit(0);
     for (let i = 0; i < 10; i++) {
@@ -62,21 +42,19 @@ const cost = () => page.evaluate(() => {
   return t[20];
 });
 
-// The whole view.
 await open('demo=pathsim');
 const whole = await page.evaluate(() => {
   const app = window.__sanity.app;
   const p = app.scene.dirLabels.placement;
   const dirs = new Map(app.layout.dirs.map((d) => [d.path, d]));
   const cam = app.cam;
-  // The corner as the rect shader snaps it: to the nearest device pixel.
-  const snap = (v) => Math.round(Math.max(0, v) * cam.dpr) / cam.dpr;
+  const snapToDevicePixel = (v) => Math.round(Math.max(0, v) * cam.dpr) / cam.dpr;
   const inside = p.labels.every((l) => {
     const d = dirs.get(l.path);
     const [x0, y0] = cam.worldToScreen(d.x, d.y);
     const [x1, y1] = cam.worldToScreen(d.x + d.w, d.y + d.h);
     const b = l.plate;
-    return b.x === snap(x0) && b.y === snap(y0) && b.x + b.w <= x1 && b.y + b.h <= y1
+    return b.x === snapToDevicePixel(x0) && b.y === snapToDevicePixel(y0) && b.x + b.w <= x1 && b.y + b.h <= y1
       && b.x + b.w <= cam.vw && b.y + b.h <= cam.vh;
   });
   let overlaps = 0;
@@ -89,11 +67,12 @@ const whole = await page.evaluate(() => {
   }
   return { labels: p.labels, crumb: p.crumb, inside, overlaps };
 });
-report(whole.labels.length >= MIN_LABELS, `${whole.labels.length} directories named in the whole view, at least ${MIN_LABELS}`);
+report(whole.labels.length >= MIN_LABELS, `${whole.labels.length} directories named in the whole view of pathsim, at least ${MIN_LABELS} for its four top-level parts and a few below them`);
 report(whole.overlaps === 0, `${whole.overlaps} labels overlapping`);
 report(whole.inside, 'every label a tab in its directory\'s corner, on the frame\'s pixel');
 report(whole.crumb === null, 'no breadcrumb with the whole project in view');
 
+console.log('whole view: labels for the large directories, none overlapping, each a tab on its frame corner');
 const on = await shot();
 await page.evaluate(() => { window.__sanity.app.scene.labels = false; });
 const off = await shot();
@@ -107,10 +86,12 @@ for (const l of whole.labels.filter((x) => x.alpha >= 1)) {
   const h = Math.floor((l.plate.y + l.plate.h) * dpr) - y;
   weakest = Math.min(weakest, pixelDiff(on, off, 30, { x, y, w, h }) / (w * h));
 }
-report(weakest >= MIN_DRAWN, `labels drawn: the weakest changes ${(weakest * 100).toFixed(0)} percent of its plate`);
+report(
+  weakest >= MIN_DRAWN,
+  `labels drawn: the weakest changes ${(weakest * 100).toFixed(0)} percent of its plate against the frame without labels, at least ${(MIN_DRAWN * 100).toFixed(0)}`,
+);
 const demoMs = await cost();
 
-// Inside a directory three levels down.
 const inside = await page.evaluate(async () => {
   const app = window.__sanity.app;
   const d = app.layout.dirs.filter((x) => x.depth >= 3).sort((a, b) => b.w * b.h - a.w * a.h)[0];
@@ -130,7 +111,6 @@ report(
   `breadcrumb inside ${inside.want.at(-1)}: ${inside.got.join(' > ') || 'none'}`,
 );
 
-// A click on the first crumb goes to its directory.
 const flew = await page.evaluate(async () => {
   const app = window.__sanity.app;
   const c = app.scene.dirLabels.placement.crumb.crumbs[0];
@@ -149,12 +129,11 @@ report(
   `a click on "${flew.path}" fits it: zoom ${flew.zoom.toFixed(3)} of the fit, ${flew.dx.toFixed(1)} px off centre`,
 );
 
-// Cost, on the demo and at ten thousand files.
 await open('files=10000&lines=100');
 const bigMs = await cost();
 const bigLabels = await page.evaluate(() => window.__sanity.app.scene.dirLabels.placement.labels.length);
-report(Math.max(demoMs, bigMs) <= MAX_MS,
-  `label pass ${demoMs.toFixed(2)} ms on the demo, ${bigMs.toFixed(2)} ms at 10000 files (${bigLabels} labels), at most ${MAX_MS}`);
+report(Math.max(demoMs, bigMs) <= MAX_LABEL_PASS_MS,
+  `label pass ${demoMs.toFixed(2)} ms on the demo, ${bigMs.toFixed(2)} ms at 10000 files (${bigLabels} labels), at most ${MAX_LABEL_PASS_MS}`);
 
 await browser.close();
 console.log(failures === 0 ? '\nthe directories are named' : `\n${failures} failure(s)`);
