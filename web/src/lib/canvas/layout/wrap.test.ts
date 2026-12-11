@@ -1,8 +1,6 @@
-// Run with: npm test
-
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { lineAtRow, rowsFor, visualRows, wrapOffsets } from './wrap.ts';
+import { lineAtRow, rowsFor, visualRows, visualRowsCached, wrapOffsets } from './wrap.ts';
 
 test('a line takes as many rows as it needs, blank lines included', () => {
   assert.equal(rowsFor(0, 40), 1, 'a blank line is still a row');
@@ -16,14 +14,12 @@ test('a line takes as many rows as it needs, blank lines included', () => {
 test('offsets are a prefix sum with a terminator', () => {
   const cols = [10, 0, 45, 90] as const;
   const off = wrapOffsets(cols, 40);
-  // rows: 1, 1, 2, 3
   assert.deepEqual([...off], [0, 1, 2, 4, 7]);
   assert.equal(off.length, cols.length + 1);
   assert.equal(off[cols.length], visualRows(cols, 40));
 });
 
 test('wrapping never loses characters', () => {
-  // The property clipping violated: every character has a row to live on.
   const widths = [0, 1, 39, 40, 41, 200, 4095];
   for (const cols of [12, 24, 40, 80, 120]) {
     for (const len of widths) {
@@ -36,7 +32,6 @@ test('wrapping never loses characters', () => {
 });
 
 test('narrower columns cost height but not area', () => {
-  // A long file, all lines the same length.
   const cols = new Array(100).fill(80);
   const wide = visualRows(cols, 80) * 80;
   const narrow = visualRows(cols, 40) * 40;
@@ -47,16 +42,13 @@ test('narrower columns cost height but not area', () => {
 
 test('lineAtRow inverts the offsets', () => {
   const off = wrapOffsets([10, 0, 45, 90], 40);
-  // rows 0 | 1 | 2,3 | 4,5,6
   assert.equal(lineAtRow(off, 0), 0);
   assert.equal(lineAtRow(off, 1), 1);
   assert.equal(lineAtRow(off, 2), 2);
   assert.equal(lineAtRow(off, 3), 2);
   assert.equal(lineAtRow(off, 4), 3);
   assert.equal(lineAtRow(off, 6), 3);
-  // Past the end clamps rather than throwing: a caller walking rows off the
-  // bottom of a panel is normal.
-  assert.equal(lineAtRow(off, 99), 3);
+  assert.equal(lineAtRow(off, 99), 3, 'a row past the end is the last line');
 });
 
 test('lineAtRow handles an empty file', () => {
@@ -69,5 +61,14 @@ test('every row maps back to a line that contains it', () => {
   for (let row = 0; row < off[widths.length]; row++) {
     const line = lineAtRow(off, row);
     assert.ok(off[line] <= row && row < off[line + 1], `row ${row} -> line ${line}`);
+  }
+});
+
+test('a cached row count is the row count, also after the cache of a file is full', () => {
+  const lineCols = Uint16Array.from({ length: 300 }, (_, i) => (i * 37) % 130);
+  for (let round = 0; round < 3; round++) {
+    for (let cols = 12; cols <= 120; cols += 4) {
+      assert.equal(visualRowsCached(lineCols, cols), visualRows(lineCols, cols), `${cols} columns`);
+    }
   }
 });

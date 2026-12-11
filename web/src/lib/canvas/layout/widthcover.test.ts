@@ -1,11 +1,7 @@
-// Run with: npm test
-
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { widthCovering } from './wrap.ts';
 
-// Counting has to give what sorting gave, which is what the layout was
-// measured with.
 test('the width covering a share of the lines is the sorted percentile', () => {
   let s = 7;
   const rand = () => ((s = (s * 16807) % 2147483647) / 2147483647);
