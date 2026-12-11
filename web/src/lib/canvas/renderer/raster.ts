@@ -1,73 +1,28 @@
-// Rasterising a file's overview: its token spans onto a grid of texels, and
-// the mip chain reduced from it. Pure arithmetic on the file's arrays, apart
-// from the GL that uploads the result, so it runs on the main thread for a
-// single file and in workers for a project being opened; see rasterpool.ts.
+import { HEIGHT_CLASSES, overview } from '../../metrics.ts';
+import { spanCol, spanKind, spanLen } from '../data/wire.ts';
 
-import { overview } from '$lib/metrics';
-import { spanCol, spanKind, spanLen } from '$lib/canvas/data/wire';
-
-/**
- * Weight a fully desaturated texel keeps when a mip level is reduced.
- *
- * At 1 the reduction is a plain average and colour washes out; at 0 a single
- * saturated texel would take over its whole block and the overview would
- * crawl while zooming. A quarter keeps comments and strings legible several
- * levels out without either happening.
- */
+// Why a quarter: https://github.com/milanofthe/sanity/issues/85
 const SAT_FLOOR = 0.25;
 
-/**
- * Texel rows per height class. A file lands in the smallest class at least as
- * tall as its line count, capped at the largest.
- *
- * The steps are powers of two one apart, not four: with a factor of four
- * between classes a 400 line file is given 1024 texel rows and wastes three
- * quarters of them, which measured as hundreds of megabytes across a real
- * repository. One texel row per source line is the right resolution because
- * token geometry does not take over until three pixels per line, and lines
- * have to stay distinguishable up to that point.
- */
-export const HEIGHT_CLASSES = [32, 64, 128, 256, 512, 1024, 2048, 4096] as const;
-
-/** Largest height class, which sizes the scratch buffers. */
 const MAX_ROWS = HEIGHT_CLASSES[HEIGHT_CLASSES.length - 1];
 
-/** What one file's overview is rasterised from. */
 export interface RasterInput {
   lineCount: number;
   spans: Uint32Array;
   spanStart: Uint32Array;
-  /** Screen row each source line starts on, at the panel's column width. */
   rows: Uint32Array;
-  /** The panel's column width, so the texture lines up with the text. */
   panelCols: number;
-  /** Texel rows the file covers, and rows of its layer, at full resolution. */
   texelRows: number;
   classRows: number;
-  /** Finest mip level wanted; the ones before it are computed and dropped. */
   level: number;
-  /** Overview colours as triples, indexed by token kind. */
   kindRgb: Float32Array;
 }
 
-/** Called once per mip level from `level` on, with a view of scratch memory
- *  that is only valid until the call returns. */
-export type EmitLevel = (level: number, w: number, h: number, data: Uint8Array) => void;
+export type EmitLevel = (level: number, w: number, h: number, scratch: Uint8Array) => void;
 
 export class OverviewRaster {
-  /** Scratch accumulators, sized for the largest class. */
   private acc: Float32Array;
   private cov: Float32Array;
-  /**
-   * Scratch for the base and the mip chain.
-   *
-   * These used to be allocated per file: one layer-sized array for the base,
-   * which is two megabytes for the largest height class, plus one per mip
-   * level. Over a thousand files that is gigabytes of allocation for buffers
-   * that live a fraction of a millisecond each, and it measured 453
-   * milliseconds of the time to open a project. Reused instead, with two mip
-   * buffers so a reduction never reads and writes the same one.
-   */
   private full: Uint8Array;
   private mipA: Uint8Array;
   private mipB: Uint8Array;
@@ -77,22 +32,11 @@ export class OverviewRaster {
     this.acc = new Float32Array(maxTexels * 3);
     this.cov = new Float32Array(maxTexels);
     this.full = new Uint8Array(maxTexels * 4);
-    // A reduction halves both dimensions, so the largest output is a quarter
-    // of the base. One buffer of that size each is enough to ping-pong.
-    this.mipA = new Uint8Array(maxTexels);
-    this.mipB = new Uint8Array(maxTexels);
+    const firstMipBytes = (maxTexels / 4) * 4;
+    this.mipA = new Uint8Array(firstMipBytes);
+    this.mipB = new Uint8Array(firstMipBytes);
   }
 
-  /**
-   * Rasterise a file and hand over its mip levels from `level` on.
-   *
-   * Coverage is accumulated fractionally: a token narrower than a texel
-   * contributes its fraction rather than snapping on or off, which is the
-   * difference between a stable image and one that crawls while zooming.
-   * Always from full resolution, whatever level is wanted, so a coarse layer
-   * is exactly the mip a full one would have had and swapping between them
-   * changes nothing on screen.
-   */
   run(input: RasterInput, emit: EmitLevel): void {
     const f = input;
     const { rows, panelCols, texelRows, kindRgb } = input;
@@ -106,14 +50,9 @@ export class OverviewRaster {
     cov.fill(0, 0, texels);
 
     const scaleX = tw / Math.max(1, panelCols);
-    // Screen rows, not source lines: a wrapped line occupies several rows on
-    // the panel, and the texture has to agree with the panel about which row
-    // holds what, or the overview would not line up with the token geometry it
-    // fades into.
     const screenRows = Math.max(1, rows[f.lineCount]);
     const texelsPerRow = texelRows / screenRows;
-    // How many screen rows share one texel row, at least one.
-    const perTexel = Math.max(1, screenRows / texelRows);
+    const rowsPerTexel = Math.max(1, screenRows / texelRows);
 
     for (let i = 0; i < f.lineCount; i++) {
       const lineRow = rows[i];
@@ -127,8 +66,6 @@ export class OverviewRaster {
         const cg = kindRgb[ci + 1];
         const cb = kindRgb[ci + 2];
         const col = spanCol(packed);
-        // Which wrapped row this span sits on, and where within it. One
-        // division rather than a divide and a modulo.
         const wrapRow = panelCols > 0 ? (col / panelCols) | 0 : 0;
         const ty = Math.min(texelRows - 1, ((lineRow + wrapRow) * texelsPerRow) | 0);
         const rowBase = ty * tw;
@@ -150,11 +87,8 @@ export class OverviewRaster {
       }
     }
 
-    // Straight into the buffer that gets uploaded. There used to be a second
-    // array here and a copy of it afterwards, which is a hundred kilobytes per
-    // file for no benefit.
     const full = this.full;
-    const invPerTexel = 255 / perTexel;
+    const invPerTexel = 255 / rowsPerTexel;
     for (let t = 0; t < texels; t++) {
       const k = cov[t];
       const o = t * 4;
@@ -177,10 +111,6 @@ export class OverviewRaster {
       full[o + 3] = al > 255 ? 255 : al;
     }
 
-    // The mip chain is built from the whole layer, transparent rows past the
-    // end of a short file included, so reducing cannot pull in whatever a
-    // previous file left in the scratch buffer. Only those rows are cleared,
-    // not the whole layer, which would cost more than the allocation did.
     full.fill(0, tw * texelRows * 4, tw * th * 4);
     if (input.level === 0) emit(0, tw, th, full.subarray(0, tw * th * 4));
 
@@ -191,8 +121,6 @@ export class OverviewRaster {
     let level = 1;
     let toB = true;
     while (sw > 1 || sh > 1) {
-      // Alternating destinations: a reduction reads every source texel it
-      // averages, so it cannot write into the buffer it is reading.
       const next = this.reduce(src, sw, sh, toB ? this.mipB : this.mipA, used);
       toB = !toB;
       used = next.used;
@@ -204,35 +132,13 @@ export class OverviewRaster {
     }
   }
 
-  /**
-   * Reduce one mip level, weighting each texel by coverage and saturation.
-   *
-   * A plain box filter, which is what `generateMipmap` applies, averages
-   * colour towards grey: most of a line of code is identifiers, so the few
-   * saturated texels are outvoted at every level, and three or four levels out
-   * every file has drifted to the same neutral tone. What that looks like is
-   * the colours changing as you zoom out rather than only the scale.
-   *
-   * Weighting by saturation lets comments, strings and keywords survive the
-   * reduction, so a file keeps its signature all the way out. Alpha stays a
-   * plain average, because it is ink coverage and has to remain linear or the
-   * indentation structure would bloom.
-   */
   private reduce(
     src: Uint8Array, sw: number, sh: number, dst: Uint8Array, usedRows: number,
   ): { data: Uint8Array; w: number; h: number; used: number } {
     const dw = Math.max(1, sw >> 1);
     const dh = Math.max(1, sh >> 1);
-    // Only the part being written is cleared: the loop below sets alpha for
-    // every destination texel it visits, and the colour channels only where
-    // there is weight, so everything else has to start at zero. That includes
-    // the rows past the file, which are not visited at all.
     dst.fill(0, 0, dw * dh * 4);
 
-    // Rows the file actually occupies at this level. The rest of the layer is
-    // transparent and reducing it would produce transparent texels at the cost
-    // of reading them, which on a file using half its height class is half the
-    // work for nothing.
     const dUsed = Math.max(1, Math.min(dh, (usedRows + 1) >> 1));
 
     for (let y = 0; y < dUsed; y++) {
@@ -250,10 +156,6 @@ export class OverviewRaster {
         let weight = 0;
         let alpha = 0;
 
-        // The four source texels, unrolled. This used to build two arrays per
-        // destination texel and iterate them, which is twenty million array
-        // allocations over a thousand files and was the single largest cost in
-        // opening a project.
         for (let i = 0; i < 4; i++) {
           const o = ((i < 2 ? row0 : row1) + (i & 1 ? x1 : x0)) * 4;
           const a = src[o + 3];
@@ -265,8 +167,6 @@ export class OverviewRaster {
           const max = r > g ? (r > b ? r : b) : g > b ? g : b;
           const min = r < g ? (r < b ? r : b) : g < b ? g : b;
           const sat = max === 0 ? 0 : (max - min) / max;
-          // Coverage times a saturation boost: a coloured texel counts for
-          // roughly four times a grey one of the same coverage.
           const w = (a / 255) * (SAT_FLOOR + (1 - SAT_FLOOR) * sat);
           wr += r * w;
           wg += g * w;
@@ -289,6 +189,4 @@ export class OverviewRaster {
     }
     return { data: dst, w: dw, h: dh, used: dUsed };
   }
-
-
 }

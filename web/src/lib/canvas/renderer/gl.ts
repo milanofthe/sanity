@@ -1,6 +1,3 @@
-// Thin WebGL2 helpers. Deliberately not an abstraction layer: just enough to
-// keep the passes readable.
-
 export type GL = WebGL2RenderingContext;
 
 const RGBA8_BYTES = 4;
@@ -16,15 +13,9 @@ export function createContext(canvas: HTMLCanvasElement): GL {
     antialias: false,
     depth: false,
     stencil: false,
-    // Chromium on Windows cannot make a VideoFrame from a desynchronized
-    // canvas, so the video export encodes from a copy; see video.ts.
     desynchronized: true,
     powerPreference: 'high-performance',
-    // So a frame can be skipped when nothing changed. WebGL clears the drawing
-    // buffer after every composite unless this is set, which would turn a
-    // skipped frame into a blank canvas. The cost is a blit per composite
-    // instead of re-rendering thousands of quads sixty times a second at a
-    // canvas nobody is touching.
+    // A skipped frame keeps the last picture: https://registry.khronos.org/webgl/specs/latest/1.0/#THE_DRAWING_BUFFER
     preserveDrawingBuffer: true,
   });
   if (!gl) throw new Error('WebGL2 is not available');
@@ -66,7 +57,6 @@ export function uniforms(gl: GL, p: WebGLProgram, names: string[]): Record<strin
   return out;
 }
 
-/** A unit quad shared by every instanced pass: corners (0,0) to (1,1). */
 export function unitQuad(gl: GL): WebGLBuffer {
   const b = gl.createBuffer()!;
   gl.bindBuffer(gl.ARRAY_BUFFER, b);
@@ -74,16 +64,9 @@ export function unitQuad(gl: GL): WebGLBuffer {
   return b;
 }
 
-/**
- * A growable instance buffer written from a CPU-side Float32Array. Instance
- * data is rebuilt whenever the visible set or the LOD changes, which is far
- * cheaper than it sounds because the LOD system guarantees the count stays
- * small wherever detail is high.
- */
 export class InstanceBuffer {
   buf: WebGLBuffer;
   data: Float32Array;
-  /** Number of floats per instance. */
   readonly stride: number;
   count = 0;
   private capacity: number;
@@ -101,13 +84,6 @@ export class InstanceBuffer {
     this.count = 0;
   }
 
-  /**
-   * Make room for `extra` more instances, so a hot loop can hold `data` and a
-   * cursor instead of calling `alloc` per instance.
-   *
-   * `alloc` may replace `data` when it grows, which is why the loops that
-   * write thousands of instances cannot hoist it without reserving first.
-   */
   reserve(extra: number): void {
     const need = this.count + extra;
     if (need <= this.capacity) return;
@@ -117,7 +93,6 @@ export class InstanceBuffer {
     this.data = next;
   }
 
-  /** Returns the float offset at which to write one instance, growing first. */
   alloc(): number {
     if (this.count >= this.capacity) {
       this.capacity *= 2;
@@ -133,11 +108,7 @@ export class InstanceBuffer {
     const { gl } = this;
     const floats = this.count * this.stride;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buf);
-    // Orphan the buffer so the driver does not stall on the previous frame,
-    // but only for what is actually in it. Orphaning the whole capacity threw
-    // away and reallocated three megabytes a frame at a view with four hundred
-    // quads in it, because the span and glyph buffers are sized for sixty-five
-    // thousand and keep that size once they have grown.
+    // Orphans only the used part: https://github.com/milanofthe/sanity/issues/85
     gl.bufferData(gl.ARRAY_BUFFER, floats * 4, gl.DYNAMIC_DRAW);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.data, 0, floats);
   }
@@ -147,7 +118,6 @@ export class InstanceBuffer {
   }
 }
 
-/** Declares interleaved instanced float attributes in one call. */
 export function instanceAttribs(
   gl: GL,
   p: WebGLProgram,

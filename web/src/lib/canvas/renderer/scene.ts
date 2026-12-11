@@ -12,7 +12,7 @@
 import { Camera } from '$lib/canvas/camera';
 import { mediaKey } from '$lib/canvas/mediakey';
 import { clock } from '$lib/canvas/clock';
-import { metrics, overview, timing, UPLOAD_BUDGET_MS } from '$lib/metrics';
+import { BASE_LEVEL, metrics, overview, timing, UPLOAD_BUDGET_MS } from '$lib/metrics';
 import {
   applyTo, fadeOut, finished, IDENTITY, same, settleIn, slideFrom, transformFor,
   type PanelAnim, type Transform,
@@ -33,7 +33,7 @@ import { lineAtRow, visualRowsCached, wrapOffsets } from '$lib/canvas/layout/wra
 import { pageSheet, showsAllPages, type DirNode, type FileNode, type Layout, type MediaSize } from '$lib/canvas/layout/tree';
 import { aggregateState, Changes, type LineChangeAnim } from '$lib/canvas/changes';
 import { BASELINE_RATIO, GlyphAtlas } from './glyphatlas';
-import { BASE_LEVEL, type Slot } from './codetex';
+import type { Slot } from './codetex';
 import { MediaTextures } from './mediatex';
 import { isVector } from './imagedecode';
 import { SpatialGrid } from '$lib/canvas/spatial';

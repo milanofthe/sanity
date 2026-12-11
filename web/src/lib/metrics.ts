@@ -233,3 +233,64 @@ export const BACKEND_REPLY_TIMEOUT_MS = 60_000;
  * one of them per key.
  */
 export const TEXT_SEARCH_DEBOUNCE_MS = 140;
+
+/**
+ * Smallest size an exact glyph atlas is built at, in device pixels of em.
+ *
+ * Four rather than the eight this started at, because text takes over from
+ * the token bars at four pixels per line, where the em is about three pixels
+ * at dpr 1. With a floor of eight, every em under 7.5 pixels was scaled from
+ * an atlas too large for it: at 8 pixels per line on a dpr 1 screen, 18.9
+ * percent of the edge pixels were mid-ramp against 18.0 drawn 1:1.
+ */
+export const EXACT_GLYPH_MIN_PX = 4;
+
+/**
+ * Texel rows per height class of the overview textures. A file lands in the
+ * smallest class at least as tall as its screen rows, capped at the largest.
+ *
+ * The classes are powers of two one apart, not four: with a factor of four
+ * between classes a 400 line file is given 1024 texel rows and wastes three
+ * quarters of them, which measured as hundreds of megabytes across a real
+ * repository. One texel row per source line is the right resolution because
+ * token geometry does not take over until three pixels per line, and lines
+ * have to stay distinguishable up to that point.
+ */
+export const HEIGHT_CLASSES = [32, 64, 128, 256, 512, 1024, 2048, 4096] as const;
+
+/**
+ * Overview rasterisations handed to a worker and not yet back, before the pool
+ * counts as full and the frame loop stops handing over files for now.
+ *
+ * A file's arrays are a few kilobytes, so this is a few megabytes in flight.
+ * Eight was too few: the frame loop hands over files between frames, and at
+ * eight per worker the workers sat idle for most of every frame waiting for
+ * the next batch.
+ */
+export const RASTER_JOBS_PER_WORKER = 128;
+
+/**
+ * Mip level of the overview that every file holds, 8 texels across, a 256th
+ * of the full texture, which is all a panel a few pixels wide can show.
+ *
+ * Level 0 is the full texture, 128 texels across, and each level after it
+ * halves both sides. Finer levels are held only for panels large enough on
+ * screen to need them, under a budget, so the memory follows the screen
+ * rather than the project: one full layer per file came to 204 KB per file,
+ * 6.1 GB at 30,000 files, and at 100,000 files the context was lost and
+ * nothing was drawn at all.
+ */
+export const BASE_LEVEL = 4;
+
+/**
+ * Storage budget of one overview array texture, from which its layer count
+ * follows, so a class of tall files gets few layers per chunk and a class of
+ * short ones many.
+ *
+ * The last chunk of every class is only partly filled. On a 989 file project,
+ * 232 of 1221 layers were empty at 8 MB, 19 percent of 273 MB, and 119 of
+ * 1108 at 4 MB, with 260 MB in total. At 1 MB the total was 244 MB, but the
+ * frame at the zoom that shows the whole project took 1.50 ms instead of
+ * 0.95, because a chunk is a draw call wherever something in it is visible.
+ */
+export const CHUNK_BUDGET_BYTES = 4 << 20;

@@ -1,16 +1,4 @@
-// Overviews rasterised across the cores while a project opens.
-//
-// Rasterising a file's overview is arithmetic on its token spans, and at a
-// hundred thousand files it was most of the time it took to open a project:
-// 265 microseconds a file, on the main thread, between frames. Only the upload
-// has to happen on the main thread. So the arithmetic goes to a few workers,
-// each with scratch memory of its own, and what comes back is the mip levels
-// ready to upload.
-//
-// Bounded, so a project of a hundred thousand files is not a hundred thousand
-// copies of its token arrays waiting in a queue: `saturated` says when to stop
-// handing files over for now.
-
+import { RASTER_JOBS_PER_WORKER } from '$lib/metrics';
 import type { RasterInput } from './raster';
 
 export interface RasterLevel {
@@ -20,16 +8,7 @@ export interface RasterLevel {
   data: Uint8Array;
 }
 
-/**
- * Jobs handed over and not yet back, per worker, before the pool is full.
- *
- * A file's arrays are a few kilobytes, so this is a few megabytes in flight.
- * Eight was too few: the frame loop hands over files between frames, and at
- * eight each the workers sat idle for most of every frame waiting for the
- * next batch.
- */
-const PER_WORKER = 128;
-
+// Why overviews are rasterised on workers: https://github.com/milanofthe/sanity/issues/85
 export class RasterPool {
   private workers: Worker[] = [];
   private next = 0;
@@ -37,8 +16,8 @@ export class RasterPool {
   private waiting = new Map<number, (levels: RasterLevel[]) => void>();
 
   constructor() {
-    // One core left for the main thread, which is uploading what they send.
-    const n = Math.max(1, Math.min(6, (navigator.hardwareConcurrency || 4) - 1));
+    const besidesMainThread = (navigator.hardwareConcurrency || 4) - 1;
+    const n = Math.max(1, Math.min(6, besidesMainThread));
     for (let i = 0; i < n; i++) {
       const w = new Worker(new URL('./raster.worker.ts', import.meta.url), { type: 'module' });
       w.onmessage = (e: MessageEvent<{ id: number; levels: RasterLevel[] }>) => {
@@ -50,12 +29,10 @@ export class RasterPool {
     }
   }
 
-  /** Whether workers can be used here at all. */
   static available(): boolean {
     return typeof Worker === 'function';
   }
 
-  /** Rasterise one file; `done` is called on the main thread with its levels. */
   submit(input: RasterInput, done: (levels: RasterLevel[]) => void): void {
     const id = this.nextId++;
     this.waiting.set(id, done);
@@ -64,9 +41,8 @@ export class RasterPool {
     w.postMessage({ id, input });
   }
 
-  /** Enough in flight that handing over more would only queue it. */
   get saturated(): boolean {
-    return this.waiting.size >= this.workers.length * PER_WORKER;
+    return this.waiting.size >= this.workers.length * RASTER_JOBS_PER_WORKER;
   }
 
   dispose(): void {
@@ -78,8 +54,6 @@ export class RasterPool {
 
 let shared: RasterPool | null = null;
 
-/** The one pool, made on first use and kept: a scene is replaced every time a
- *  project is opened, and workers made per scene were never let go. */
 export function sharedPool(): RasterPool | null {
   if (!RasterPool.available()) return null;
   shared ??= new RasterPool();

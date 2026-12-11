@@ -1,10 +1,10 @@
-import { UPLOAD_BUDGET_MS } from '$lib/metrics';
+import { BASE_LEVEL, UPLOAD_BUDGET_MS } from '$lib/metrics';
 import { signatures } from '$lib/canvas/linediff';
 import { familyOf } from '$lib/canvas/language';
 import { aggregateState } from '$lib/canvas/changes';
 import type { FileData } from '$lib/canvas/data/wire';
 import { wrapOffsets } from '$lib/canvas/layout/wrap';
-import { BASE_LEVEL, OverviewTextures, type Slot } from './codetex';
+import { OverviewTextures, type Slot } from './codetex';
 import { DetailQueue } from './detailqueue';
 import { sharedPool, type RasterLevel, type RasterPool } from './rasterpool';
 import type { GL } from './gl';

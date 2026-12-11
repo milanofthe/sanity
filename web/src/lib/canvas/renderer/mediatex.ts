@@ -774,7 +774,7 @@ export class MediaTextures {
       if (!px) return;
       const up = performance.now();
       const tex = this.uploadSource(px);
-      if (!this.slots.has(path)) this.probed.set(path, px.clear > TRANSLUCENT_SHARE);
+      if (!this.slots.has(path)) this.probed.set(path, px.transparentShare > TRANSLUCENT_SHARE);
       src = { tex, w: px.w, h: px.h, bytes: textureBytes(px.w, px.h) };
       this.keepSource(path, src);
       const took = performance.now() - up;

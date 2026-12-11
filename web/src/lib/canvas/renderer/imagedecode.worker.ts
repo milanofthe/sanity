@@ -1,12 +1,8 @@
-// Pictures decoded to raw premultiplied pixels off the main thread; see
-// imagedecode.ts.
-
 import { drawPremultiplied } from './premultiply.ts';
 
 interface Request {
   id: number;
   bytes: ArrayBuffer;
-  /** Largest side to keep; a larger picture is drawn down to it. */
   maxSide: number;
 }
 

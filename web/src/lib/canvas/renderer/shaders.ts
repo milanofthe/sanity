@@ -320,6 +320,8 @@ void main() {
   gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
 }`;
 
+export const RESAMPLE_MAX_TAPS = 16;
+
 export const resampleFS = `${HEAD}
 uniform sampler2D uSrc;
 uniform vec2 uSrcSize;
@@ -337,9 +339,9 @@ void main() {
   vec2 scale = uSrcSize / uDstSize;
   vec2 origin = dst * scale;
   vec4 acc = vec4(0.0);
-  for (int j = 0; j < 16; j++) {
+  for (int j = 0; j < ${RESAMPLE_MAX_TAPS}; j++) {
     if (j >= uTaps) break;
-    for (int i = 0; i < 16; i++) {
+    for (int i = 0; i < ${RESAMPLE_MAX_TAPS}; i++) {
       if (i >= uTaps) break;
       vec2 s = origin + (vec2(float(i), float(j)) + 0.5) / float(uTaps) * scale;
       acc += textureLod(uSrc, s / uSrcSize, uLod);

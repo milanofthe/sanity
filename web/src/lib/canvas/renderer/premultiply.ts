@@ -8,17 +8,15 @@ export function drawPremultiplied(
 ): Pixels {
   ctx.drawImage(img, 0, 0, w, h);
   const data = ctx.getImageData(0, 0, w, h).data;
-  // Premultiplied, which is how every picture texture is held, and counted
-  // on the way: a picture mostly transparent needs a sheet under it.
-  let clear = 0;
+  let transparent = 0;
   for (let i = 0; i < data.length; i += 4) {
     const a = data[i + 3];
-    if (a < 128) clear++;
+    if (a < 128) transparent++;
     if (a === 255) continue;
     const f = a / 255;
     data[i] = data[i] * f + 0.5;
     data[i + 1] = data[i + 1] * f + 0.5;
     data[i + 2] = data[i + 2] * f + 0.5;
   }
-  return { w, h, data: new Uint8Array(data.buffer, data.byteOffset, data.byteLength), clear: clear / (w * h) };
+  return { w, h, data: new Uint8Array(data.buffer, data.byteOffset, data.byteLength), transparentShare: transparent / (w * h) };
 }
