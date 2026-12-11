@@ -1,9 +1,4 @@
 <script lang="ts">
-	// The only chrome that is always visible: the mark and three menus.
-	//
-	// Project is where a folder comes from, View is what gets drawn, Theme is
-	// how it looks. Deliberately three, because a fourth would mean the app has
-	// grown a settings problem.
 	import Menu from '$lib/ui/Menu.svelte';
 	import MenuItem from '$lib/ui/MenuItem.svelte';
 	import MenuSection from '$lib/ui/MenuSection.svelte';
@@ -42,41 +37,31 @@
 		onopen?: () => void;
 		onreload?: (path: string) => void;
 		ondemo?: (id: string) => void;
-		/** The ignored-files switch in the Files menu, which costs a rescan. */
 		onignored?: (on: boolean) => void;
-		/** Repositories baked into the build, empty in the desktop app. */
 		demos?: DemoRepo[];
 		onsearch?: (q: string) => void;
 		onnext?: () => void;
 		onprev?: () => void;
 		query?: string;
 		matches?: number;
-		/** What the count means, for the field's tooltip. */
 		note?: string;
 		at?: number;
 		busy?: boolean;
-		/** Send the history ticker to a commit, -1 for the present. */
 		onhistory?: (index: number) => void;
 	} = $props();
 
-	/** The commit the ticker is on, which the canvas is showing or about to. */
 	const ticked = $derived(history.target >= 0 ? history.commits[history.target] : null);
 	const when = (t: number) =>
 		new Date(t * 1000).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 
 	let search: ReturnType<typeof Search> | null = $state(null);
 
-	/** Put the caret in the query field, for the keyboard shortcut. */
 	export function focusSearch() {
 		search?.focus();
 	}
 
-	/** Where the app itself lives. The demo is the only place anyone sees it
-	 *  without having cloned it first, so it is the one place that has to say
-	 *  where it came from. */
 	const REPO_URL = 'https://github.com/milanofthe/sanity';
 
-	/** Thousands as k, so a hint stays a hint. */
 	const kilo = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}k` : `${n}`);
 	const shown = $derived(demos.find((d) => project.demo && d.id === project.root) ?? null);
 	const toggle = (id: 'project' | 'files' | 'view' | 'theme' | 'all') => () =>
@@ -161,9 +146,6 @@
 	{/snippet}
 
 	{#if ui.narrow}
-		<!-- A phone's width: the four menus one under the other in one sheet
-		     as wide as the screen, since four triggers and a search field do
-		     not fit across it. -->
 		<Menu label="Menu" full open={ui.openMenu === 'all'} ontoggle={toggle('all')} onclose={close}>
 			{@render projectBody()}
 			<MenuSection title="Files">
@@ -245,11 +227,9 @@
 		onclear={() => onsearch?.('')}
 	/>
 
-	{#if ui.narrow}
-		<!-- No room; the Project menu says what is showing. -->
-	{:else if project.demo}
+	{#if !ui.narrow && project.demo}
 		<span class="badge" title="A snapshot of a public repository, read only">demo</span>
-	{:else if project.synthetic}
+	{:else if !ui.narrow && project.synthetic}
 		<span class="badge" title="Showing generated data, not a real repository">synthetic</span>
 	{/if}
 </header>
@@ -276,15 +256,12 @@
 	.spacer {
 		flex: 1;
 	}
-	/* Four across, so the eight themes are two rows of pictures that can be
-	   compared side by side rather than a column to scroll. */
 	.themes {
 		display: grid;
 		grid-template-columns: repeat(4, auto);
 		gap: var(--sp-1);
 		padding: var(--sp-1);
 	}
-	/* Two to a row on a phone, where four ran off the screen. */
 	.themes.narrow {
 		grid-template-columns: repeat(2, auto);
 		justify-content: center;

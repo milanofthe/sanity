@@ -1,10 +1,4 @@
 <script lang="ts">
-	// One row in a Menu: an optional check mark, a label, an optional hint.
-	//
-	// The row height is fixed. Letting each row size itself to its content had
-	// rows of 10 and 24 pixels in the same menu, with the taller labels
-	// overlapping their neighbours, because whether a row contained a check
-	// mark changed its intrinsic height.
 	import type { Snippet } from 'svelte';
 	import Icon from './Icon.svelte';
 	import type { IconName } from './Icon.svelte';
@@ -23,12 +17,7 @@
 		hint?: string;
 		checked?: boolean;
 		disabled?: boolean;
-		/** Lets the row grow to its content, for a row that holds a picture
-		 *  rather than a line of text. Off by default, because rows that size
-		 *  themselves is what the fixed height exists to prevent. */
 		tall?: boolean;
-		/** Leading icon. Replaces the check mark's slot, so a row has one or
-		 *  the other and the labels still line up either way. */
 		icon?: IconName;
 		onclick?: () => void;
 		children?: Snippet;
@@ -54,7 +43,7 @@
 		align-items: center;
 		gap: var(--sp-2);
 		width: 100%;
-		min-height: var(--row-h);
+		min-height: var(--h-row);
 		padding: 0 var(--sp-3);
 		border: none;
 		color: var(--text-dim);
@@ -64,8 +53,6 @@
 		line-height: 1;
 		text-align: left;
 	}
-	/* A row holding a picture rather than a line of text sizes itself, which
-	   the fixed height exists to prevent everywhere else. */
 	.item.tall {
 		min-height: 0;
 		padding-top: var(--sp-1);

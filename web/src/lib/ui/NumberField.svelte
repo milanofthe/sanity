@@ -1,12 +1,4 @@
 <script lang="ts">
-	// A number with a step down and a step up, framed as one block like
-	// Segmented. The browser's own number field draws its spinners in the
-	// system's style, which no theme reaches, so this is a text field that
-	// only takes a number, with buttons of the app's own.
-	//
-	// The keyboard works as in the native one: up and down step, Enter and
-	// leaving the field take what was typed, clamped to the range. Controlled,
-	// like the other controls: the value is reported, not bound.
 	import Icon from './Icon.svelte';
 
 	let {
@@ -23,7 +15,6 @@
 		max?: number;
 		step?: number;
 		disabled?: boolean;
-		/** What the number is, for assistive technology. */
 		label?: string;
 		onchange?: (value: number) => void;
 	} = $props();

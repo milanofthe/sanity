@@ -1,10 +1,4 @@
 <script lang="ts">
-	// A menu at a point, for right click on the canvas.
-	//
-	// Shares MenuItem with the toolbar dropdowns, so the two cannot drift apart
-	// in row height or hover behaviour. Positioning is flipped when the menu
-	// would leave the window, which is the one thing a fixed dropdown does not
-	// have to handle.
 	import type { Snippet } from 'svelte';
 	import { dismiss } from './dismiss';
 
@@ -27,7 +21,6 @@
 
 	$effect(() => {
 		if (!open || !sheet) return;
-		// Measure, then keep it inside the window.
 		const r = sheet.getBoundingClientRect();
 		pos = {
 			left: Math.max(4, Math.min(x, window.innerWidth - r.width - 4)),

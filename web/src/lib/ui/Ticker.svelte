@@ -1,10 +1,4 @@
 <script lang="ts">
-	// A step control through a sequence: older, newer, where it is, and a way
-	// back to the present. The history ticker in the toolbar.
-	//
-	// A field like the search next to it, so the toolbar has one kind of
-	// control on its right: a bordered box of the field height, text in the
-	// UI face, the thing being named in mono.
 	import Icon from '$lib/ui/Icon.svelte';
 
 	let {
@@ -18,15 +12,11 @@
 		onnewer,
 		onpresent
 	}: {
-		/** Where it is: a commit's short id, or "now". */
 		label: string;
-		/** What is there, a commit's subject. */
 		detail?: string;
 		title?: string;
-		/** Whether there is anything to step to either way. */
 		older?: boolean;
 		newer?: boolean;
-		/** Showing the present, so there is nothing to go back to. */
 		present?: boolean;
 		onolder?: () => void;
 		onnewer?: () => void;
@@ -52,7 +42,7 @@
 		display: flex;
 		align-items: center;
 		align-self: center;
-		height: var(--field-h);
+		height: var(--h-field);
 		margin-right: var(--sp-2);
 		border: var(--sep-w) solid var(--border);
 		border-radius: var(--radius);
@@ -60,8 +50,6 @@
 		color: var(--text-dim);
 		min-width: 0;
 	}
-	/* In the past the whole control says so, in the accent: the canvas is not
-	   showing the folder as it is, and that must not be missed. */
 	.ticker.past {
 		border-color: var(--accent);
 	}

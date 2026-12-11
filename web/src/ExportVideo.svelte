@@ -1,10 +1,4 @@
 <script lang="ts">
-	// The history replay as a video: how long, how large, from where, and then
-	// the export itself, with its progress and a way to stop it.
-	//
-	// What the settings come to is said before anything starts, since a target
-	// length is a wish: a short history plays every commit and ends sooner, a
-	// long one plays several commits a step.
 	import type { CanvasApp } from '$lib/canvas/app';
 	import { exportName } from '$lib/image';
 	import { history } from '$lib/state/history.svelte';
@@ -30,17 +24,13 @@
 		open?: boolean;
 		app: CanvasApp | null | undefined;
 		onclose?: () => void;
-		/** Where the video went, for the status bar. */
 		ondone?: (path: string) => void;
 	} = $props();
 
 	let seconds = $state(60);
 	let size = $state<VideoSize>('1080p');
-	/** From the oldest loaded commit, or from the one the ticker shows. */
 	let range = $state<'all' | 'ticker'>('all');
 
-	/** What this machine can write a video of this size in: undefined while
-	 *  that is being found out, null when it cannot write one at all. */
 	let codec = $state<VideoCodecChoice | null | undefined>(undefined);
 	$effect(() => {
 		if (!open) return;
@@ -95,7 +85,6 @@
 		}
 	}
 
-	/** Seconds up to two minutes, minutes and seconds past that. */
 	function minutes(s: number): string {
 		const r = Math.round(s);
 		if (r < 120) return `${r} s`;

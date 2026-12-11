@@ -1,11 +1,4 @@
 <script lang="ts">
-	// A row of mutually exclusive options, framed as one block.
-	//
-	// Used for the per-file-type view mode, which needs three states rather
-	// than a checkbox: shown in full, kept as a placeholder so you can see the
-	// file exists, or gone. A checkbox cannot say "present but not readable".
-	// Controlled, like Menu: the selected value usually lives in app state, and
-	// a two-way binding would make that state's own rules unenforceable.
 	let {
 		value = '',
 		options,

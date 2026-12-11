@@ -1,7 +1,4 @@
 <script lang="ts">
-	// One line of numbers. Kept visible rather than behind a debug flag: the
-	// whole app is about seeing the shape of a project, and how much of it is
-	// on screen at what detail is part of that.
 	import type { CanvasStats } from '$lib/canvas/app';
 	import { project } from '$lib/state/project.svelte';
 	import { ui } from '$lib/state/ui.svelte';
@@ -15,33 +12,16 @@
 		onresync
 	}: {
 		stats: CanvasStats | null;
-		/** Path under the pointer, or null. */
 		hover?: string | null;
 		error?: string | null;
-		/** Something that just happened and is worth one line, such as where an
-		 *  image was written. Cleared by whoever set it. */
 		notice?: string | null;
-		/** The GPU has taken the WebGL context away. The canvas is empty until
-		 *  it comes back, and an empty canvas with no explanation reads as a
-		 *  bug in the layout rather than as a driver event. */
 		contextLost?: boolean;
-		/** Compare the folder with what is shown, from the live indicator. */
 		onresync?: () => void;
 	} = $props();
 
-	/** Longest path shown before the directory is cut from the front. */
 	const CRUMB_CHARS = 44;
 	const cut = $derived(hover ? hover.lastIndexOf('/') + 1 : 0);
 	const hoverName = $derived(hover ? hover.slice(cut) : '');
-	/**
-	 * The directory in front of the name, shortened from its front.
-	 *
-	 * Shortened here rather than by CSS. It used to be `direction: rtl` on the
-	 * element with `text-overflow: ellipsis`, which cuts a path at the correct
-	 * end and also reverses the order of the two spans inside it: the bar read
-	 * `simulation.py src/pathsim/` while the markup said
-	 * `src/pathsim/simulation.py`.
-	 */
 	const hoverDir = $derived.by(() => {
 		if (!hover) return '';
 		const dir = hover.slice(0, cut);
@@ -52,22 +32,13 @@
 
 	const n = (v: number) => v.toLocaleString('en-US');
 
-	// A change that arrived within this window is still worth pointing at; past
-	// it the panel glow has faded anyway and the count is the whole story.
 	const RECENT_MS = 8000;
 	let now = $state(performance.now());
 	$effect(() => {
-		// One tick a second, only while something is being watched: the "just
-		// now" marker is the only thing here that changes without a frame.
 		if (!project.watching) return;
 		const id = setInterval(() => (now = performance.now()), 1000);
 		return () => clearInterval(id);
 	});
-	/**
-	 * Opening a folder, as one bar: the files being read, which is most of
-	 * it, then the panels being filled from what was read. Two numbers from
-	 * two places, but one wait to the person looking at it.
-	 */
 	let loading = $derived.by(() => {
 		const r = project.reading;
 		if (r && r.total > 0) {
@@ -85,8 +56,6 @@
 
 <footer class:narrow={ui.narrow}>
 	{#if loading}
-		<!-- How far opening the folder is, along the top edge of the bar:
-		     reading the files, then putting them into their panels. -->
 		<span
 			class="progress"
 			role="progressbar"
@@ -124,9 +93,6 @@
 			{n(stats.visibleFiles)} visible
 		</span>
 		{#if project.watching || project.watchError}
-			<!-- A button as well as an indicator: clicking it compares the
-			     folder with what is shown and watches it afresh, which is the
-			     way back from anything that left the view behind. -->
 			<button
 				class="group live"
 				class:err={project.watchError !== null || project.watchBehind}
@@ -159,11 +125,6 @@
 			<span class="group accent">graphics context lost, waiting for it to come back</span>
 		{/if}
 		{#if hover}
-			<!-- Where the pointer is. Out at the structural zoom levels the
-			     directory labels are gone and a panel header is a hairline, so
-			     this is the only thing that still names what is under the
-			     cursor. The directories are dimmed and the file is not: the
-			     name is the answer, the path is the context. -->
 			<span class="group crumb" title={hover}>
 				<span class="dim">{hoverDir}</span>{hoverName}
 			</span>
@@ -194,8 +155,6 @@
 		background: var(--accent);
 		transition: width var(--dur-2) ease-out;
 	}
-	/* On a phone's width, what the renderer is doing gives way to what the
-	   project is: the counts and what is under the finger. */
 	.narrow .tech {
 		display: none;
 	}
@@ -203,8 +162,6 @@
 		position: relative;
 		display: flex;
 		align-items: center;
-		/* Clips rather than pushes: the numbers are secondary, and letting them
-		   widen the grid made the canvas aspect follow the text. */
 		min-width: 0;
 		overflow: hidden;
 		gap: var(--sp-4);
@@ -232,8 +189,6 @@
 	.crumb {
 		font-family: var(--font-mono);
 		white-space: nowrap;
-		/* A path is one word: no gap between the directory and the name, the
-		   way the panel headers write it. */
 		gap: 0;
 	}
 	.dot {
@@ -245,15 +200,12 @@
 	.accent {
 		color: var(--accent);
 	}
-	/* A watching indicator, not a decoration: filled while a change is fresh,
-	   outlined while the watch is simply up. */
 	.pip {
 		width: var(--sp-2);
 		height: var(--sp-2);
 		border-radius: 50%;
 		border: var(--sep-w) solid var(--text-faint);
 	}
-	/* The live indicator is a button that looks like the rest of the line. */
 	.live {
 		font: inherit;
 		color: inherit;

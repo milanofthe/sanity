@@ -1,17 +1,4 @@
 <script lang="ts">
-	// The Files menu: one row per file type, three states each, and whether
-	// the files git ignores are in the layout at all.
-	//
-	// The three states exist because a repository is not evenly interesting.
-	// Measured on this collection, one docs project carries 2.38 million lines
-	// of generated JSON, SVG and notebook output around 61 thousand lines of
-	// source. Hiding a type loses the fact that it exists; drawing it in full
-	// buries everything else. So a type can be drawn, stubbed, or dropped.
-	//
-	// Every type starts drawn. There used to be a second section here for
-	// types a heuristic had decided were generated output, defaulted to
-	// stubbed. The rows are the same control either way, and one list the user
-	// sets is better than two where half of them were set for him.
 	import Segmented from '$lib/ui/Segmented.svelte';
 	import Switch from '$lib/ui/Switch.svelte';
 	import { familyOf } from '$lib/canvas/language';
@@ -21,12 +8,8 @@
 
 	const n = (v: number) => v.toLocaleString('en-US');
 
-	/** Switching the ignored files on or off means another scan, which only
-	 *  the app knows how to run. */
 	let { onignored }: { onignored?: (on: boolean) => void } = $props();
 
-	/** The mode a set of rows agrees on, or '' when they differ. A control
-	 *  showing one of several states as selected would be a lie. */
 	const groupMode = (rows: { mode: ViewMode }[]): ViewMode | '' => {
 		if (rows.length === 0) return '';
 		const first = rows[0].mode;
@@ -35,15 +18,6 @@
 	const share = (lines: number) =>
 		project.totalLines > 0 ? lines / project.totalLines : 0;
 
-	/**
-	 * The theme colour of a file type's language family.
-	 *
-	 * The same six data hues the canvas tints with at the outermost zoom, so
-	 * this list is the legend for that: a directory of YAML reads as a
-	 * different kind of thing there, and this says which kind. A type nothing
-	 * claims, and the folded `other` row, take the faint text colour rather
-	 * than a hue they do not have.
-	 */
 	const familyColour = (lang: number | undefined) => {
 		const family = familyOf(lang ?? 0);
 		return family >= 0 && (lang ?? 0) > 0
@@ -89,8 +63,6 @@
 		{/each}
 
 		<div class="foot">
-			<!-- A sentence, not a label, so it spans the three columns the rows
-			     use for a type and its counts. -->
 			<span class="summary">
 				drawing <b>{n(project.shownLines)}</b> of {n(project.totalLines)} lines
 			</span>
@@ -125,10 +97,6 @@
 </div>
 
 <style>
-	/* No horizontal padding on the container: the rules between sections have
-	   to reach the sheet's edges, and a padded container cannot let them. The
-	   padding lives on the rows instead, at the same --sp-3 the menu items
-	   use, so a dropdown's contents line up whichever kind it is. */
 	.picker {
 		font-family: var(--font-ui);
 		font-size: var(--fs-s);
@@ -139,14 +107,6 @@
 		padding: var(--sp-2) var(--sp-2);
 		margin: 0;
 	}
-	/* One template for the header and the rows, with the mode column at a
-	   fixed width. It used to be `auto`, which resolved to the width of the
-	   segmented control in a row and to zero in the header, where that cell is
-	   empty: the column headings sat well left of the numbers they labelled. */
-	/* The switches at the bottom. One row each, at the same height and the
-	   same padding as every other row above them, so the sheet reads as one
-	   list rather than as a table with a panel bolted underneath. The rule
-	   above them is the same hairline that separates the header. */
 	.options {
 		border-top: var(--sep-w) solid var(--border);
 		padding: var(--sp-1) 0;
@@ -169,23 +129,13 @@
 		grid-template-columns: minmax(0, 1fr) var(--w-count) var(--w-lines) var(--w-mode);
 		align-items: center;
 		gap: var(--sp-2);
-		min-height: var(--row-h);
+		min-height: var(--h-row);
 		padding: 0 var(--sp-3);
 	}
 	.picker {
-		/* The two number columns. Wide enough for a six figure line count at
-		   the monospace size the numbers are set in, which is the widest
-		   thing either of them ever holds. */
 		--w-count: calc(5 * var(--sp-3));
 		--w-lines: calc(6 * var(--sp-3));
 	}
-	/* The column headings are one label each, so they share one style. The
-	   `.col-num` rule below also matched them, which put FILES and LINES in
-	   monospace at a larger size than TYPE beside them. */
-	/* Column headings and section headings are labels, so they share the one
-	   style of the row they sit in. Without this the `.col-num` rule for the
-	   data rows also matched them, which put the numbers in monospace at a
-	   larger size than the label beside them. */
 	.head > span,
 	.foot > .summary {
 		font-family: inherit;
@@ -215,34 +165,19 @@
 		font-size: var(--fs-s);
 		color: var(--text);
 	}
-	/* Share of the repository, as a fill behind the type name only.
-	   Spanning the whole row put a hard vertical edge through the file and
-	   line columns, which read as a broken layout rather than as a bar. */
 	.col-name {
 		position: relative;
 	}
-	/* The share of the repository, as a fill behind the type name. In the
-	   rows only: the heading has no share, and the bar's floor drew a stub of
-	   it over the T of "Type". */
 	.row .col-name::before {
 		content: '';
 		position: absolute;
 		inset: var(--sp-0) auto var(--sp-0) calc(-1 * var(--sp-1));
 		width: var(--share);
-		/* A floor, so a type with half a percent of the repository still shows
-		   its colour once the tint is on: a legend entry you cannot see is not
-		   one. */
 		min-width: var(--sp-2);
 		max-width: calc(100% + 2 * var(--sp-1));
 		background: var(--bg-active);
 		z-index: 0;
 	}
-	/* With the tint on, that same bar carries the colour the canvas paints
-	   this language family in, which makes the list the legend for it. Held
-	   well under full strength, since it sits behind the type's name and a bar
-	   you have to read through is a bar in the way. Off, the bar is a neutral
-	   fill again: a colour that means nothing on the canvas should not be
-	   sitting in the menu claiming to. */
 	.row.tinted .col-name::before {
 		background: var(--family);
 		opacity: 0.4;
@@ -269,9 +204,6 @@
 		color: var(--text-dim);
 		font-variant-numeric: tabular-nums;
 	}
-	/* The total, under a rule. Padded on both sides of the text rather than
-	   only above it: with the row's min-height doing the spacing the line sat
-	   hard against the bottom edge, which reads as a clipped row. */
 	.foot {
 		border-top: var(--sep-w) solid var(--border);
 		margin-top: var(--sp-2);
@@ -280,8 +212,6 @@
 		font-size: var(--fs-xs);
 	}
 	.summary {
-		/* Across the type and count columns, so the sentence is not wrapped
-		   into the width of one of them. */
 		grid-column: 1 / 4;
 		white-space: nowrap;
 		font-size: var(--fs-xs);
