@@ -105,7 +105,7 @@ fn main() {
             if matches!(info.media, Some(sanity_core::media::Media::Image { .. })) {
                 if let Ok(bytes) = std::fs::read(root.join(rel)) {
                     if let Some(small) =
-                        sanity_core::thumb::thumbnail(&bytes, sanity_core::thumb::THUMB_MAX)
+                        sanity_core::thumb::thumbnail(&bytes, sanity_core::constants::THUMB_MAX)
                     {
                         thumb_files += 1;
                         thumb_bytes += small.len() as u64;

@@ -1,7 +1,5 @@
 use std::io::Cursor;
 
-pub use crate::constants::THUMB_MAX;
-
 pub fn encode_png_fast(rgba: &[u8], w: u32, h: u32) -> Option<Vec<u8>> {
     encode(rgba, w, h, image::codecs::png::CompressionType::Fast)
 }

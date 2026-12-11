@@ -350,7 +350,7 @@ async fn thumbs(
         held.push(hit);
     }
 
-    let made = sanity_core::thumb::thumbnails(&todo, sanity_core::thumb::THUMB_MAX);
+    let made = sanity_core::thumb::thumbnails(&todo, sanity_core::constants::THUMB_MAX);
     let mut fresh = made.into_iter();
     let blob_bytes = sanity_core::history::blobs(&root, &blobs_todo);
     let mut wrote = false;
@@ -363,7 +363,7 @@ async fn thumbs(
         } else if let Some(id) = blob_of(i) {
             blob_bytes
                 .get(&id)
-                .and_then(|b| sanity_core::thumb::thumbnail(b, sanity_core::thumb::THUMB_MAX))
+                .and_then(|b| sanity_core::thumb::thumbnail(b, sanity_core::constants::THUMB_MAX))
         } else if inside[i].is_some() {
             fresh.next().flatten()
         } else {
