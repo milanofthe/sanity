@@ -1,6 +1,6 @@
 //! Binary wire format, the contract with the renderer.
 //!
-//! The layout is mirrored in `web/src/data/wire.ts`. Both sides carry a test
+//! The layout is mirrored in `web/src/lib/canvas/data/wire.ts`. Both sides carry a test
 //! asserting the same bytes for the same input, because a silent disagreement
 //! here shows up as garbled code on screen rather than an error.
 //!
@@ -19,7 +19,7 @@
 //! TypeScript side can create typed array views over the buffer without
 //! copying.
 
-pub const MAGIC: u32 = 0x594e_5453; // "SNTY"
+pub const MAGIC: u32 = u32::from_le_bytes(*b"STNY");
 pub const VERSION: u32 = 1;
 
 /// Token kinds. Four bits, deliberately coarse and language independent: the
@@ -153,6 +153,10 @@ fn align4(n: usize) -> usize {
     (n + 3) & !3
 }
 
+fn pad_to_u32(out: &mut Vec<u8>) {
+    out.resize(align4(out.len()), 0);
+}
+
 /// Byte length of the encoded payload. Kept separate so a caller can size a
 /// buffer up front.
 pub fn encoded_len(line_count: usize, span_count: usize) -> usize {
@@ -175,16 +179,10 @@ pub fn encode(f: &FileData) -> Vec<u8> {
     for v in &f.line_cols {
         out.extend_from_slice(&v.to_le_bytes());
     }
-    // Pad so the byte arrays, and after them the spans, land where the
-    // decoder expects them.
-    while out.len() % 4 != 0 {
-        out.push(0);
-    }
+    pad_to_u32(&mut out);
     out.extend_from_slice(&f.line_indent);
     out.extend_from_slice(&f.line_state);
-    while out.len() % 4 != 0 {
-        out.push(0);
-    }
+    pad_to_u32(&mut out);
     for v in &f.spans {
         out.extend_from_slice(&v.to_le_bytes());
     }
@@ -197,8 +195,6 @@ pub fn encode(f: &FileData) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    /// Small fixture with an odd line count, so the padding between the u16
-    /// and u32 sections is actually exercised.
     fn fixture() -> FileData {
         FileData {
             lang_id: 3,
@@ -220,8 +216,10 @@ mod tests {
     }
 
     #[test]
-    fn fixture_is_valid() {
-        fixture().validate().unwrap();
+    fn fixture_is_valid_and_needs_padding_after_the_u16_section() {
+        let f = fixture();
+        f.validate().unwrap();
+        assert_ne!(f.line_count() * 2 % 4, 0);
     }
 
     #[test]
@@ -240,20 +238,19 @@ mod tests {
         assert_eq!(encode(&f).len(), encoded_len(f.line_count(), f.spans.len()));
     }
 
-    /// The bytes the TypeScript decoder must agree on. Printed by
-    /// `cargo test -p sanity-core -- --nocapture golden_bytes` and compared
-    /// against `web/src/data/wire.test.ts`.
+    const GOLDEN_OF_THE_TYPESCRIPT_TEST: &str = concat!(
+        "53544e5901000000030000000300000003000000010000000000000002000000",
+        "020000000300000",
+        "00c000000070000",
+        "000000040100020000003040010480c00004304000",
+    );
+
     #[test]
     fn golden_bytes() {
         let bytes = encode(&fixture());
         let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
         println!("golden {} bytes: {hex}", bytes.len());
-        assert_eq!(bytes.len(), 68);
-        // Header: magic, version, 3 lines, 3 spans, lang 3, flags 1.
-        assert_eq!(&bytes[0..4], &MAGIC.to_le_bytes());
-        assert_eq!(&bytes[8..12], &3u32.to_le_bytes());
-        assert_eq!(&bytes[12..16], &3u32.to_le_bytes());
-        assert_eq!(&bytes[20..24], &1u32.to_le_bytes());
+        assert_eq!(hex, GOLDEN_OF_THE_TYPESCRIPT_TEST);
     }
 
     #[test]
