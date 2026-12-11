@@ -1,6 +1,7 @@
 import { Kind, LineState, encodeFile, packSpan, type FileData } from './wire.ts';
 import type { FileEntry } from '$lib/canvas/layout/tree';
 import { PANEL_WIDTH_PERCENTILE } from '../../metrics.ts';
+import { widthPercentile } from '../layout/wrap.ts';
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -36,17 +37,6 @@ export interface SynthOptions {
   seed?: number;
   medianLines?: number;
   changedFraction?: number;
-}
-
-export function widthPercentile(lineCols: ArrayLike<number>, p = PANEL_WIDTH_PERCENTILE): number {
-  const n = lineCols.length;
-  if (n === 0) return 1;
-  const sorted = Array.from(lineCols as ArrayLike<number>).sort((a, b) => a - b);
-  let firstNonBlank = 0;
-  while (firstNonBlank < n && sorted[firstNonBlank] === 0) firstNonBlank++;
-  if (firstNonBlank >= n) return 1;
-  const idx = firstNonBlank + Math.floor((n - firstNonBlank - 1) * p);
-  return Math.max(1, sorted[idx]);
 }
 
 export interface SynthRepo {
@@ -150,7 +140,7 @@ function generateFile(rand: () => number, lineCount: number, changedFraction: nu
       lineState,
       spans: new Uint32Array(spans),
     },
-    maxCols: widthPercentile(lineCols),
+    maxCols: widthPercentile(lineCols, PANEL_WIDTH_PERCENTILE),
     clipCols: lineCols.reduce((m, c) => Math.max(m, c), 1),
   };
 }

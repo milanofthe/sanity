@@ -6,7 +6,7 @@ import {
   mediaBox, mediaGeometry, stubArea, stubGeometry, type PanelGeometry,
   SMALL_FILE_LINES,
 } from './panel.ts';
-import { visualRowsCached, widthCovering } from './wrap.ts';
+import { visualRowsCached, widthPercentile } from './wrap.ts';
 import { CELL, cells, layoutTreemap, toWorld, type IntRect, type Plan } from './treemap.ts';
 
 // Why the canvas follows the window: https://github.com/milanofthe/sanity/issues/90
@@ -302,7 +302,7 @@ function buildTree(entries: FileEntry[]): FitDir {
       offered: false,
       fullCols: e.stub || e.media || colBounds.fullWidthShare <= 0
         ? 0
-        : Math.min(MAX_PANEL_COLS, widthCovering(lineCols, colBounds.fullWidthShare)),
+        : Math.min(MAX_PANEL_COLS, widthPercentile(lineCols, colBounds.fullWidthShare)),
       usable: true,
       holdsAll: true,
       area,

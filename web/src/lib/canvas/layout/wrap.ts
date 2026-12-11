@@ -60,16 +60,16 @@ export function visualRowsCached(lineCols: ArrayLike<number>, cols: number): num
   return remember(rowMemo, lineCols, cols, () => visualRows(lineCols, cols));
 }
 
-const coverMemo = new WeakMap<ArrayLike<number>, Map<number, number>>();
+const percentileMemo = new WeakMap<ArrayLike<number>, Map<number, number>>();
 
-export function widthCovering(lineCols: ArrayLike<number>, share: number): number {
-  return remember(coverMemo, lineCols, share, () => countedWidthCovering(lineCols, share));
+export function widthPercentile(lineCols: ArrayLike<number>, p: number): number {
+  return remember(percentileMemo, lineCols, p, () => countedWidthPercentile(lineCols, p));
 }
 
 const WIDER_THAN_THE_WIRE_FORMAT = MAX_COLS + 1;
 const widthCounts = new Uint32Array(WIDER_THAN_THE_WIRE_FORMAT + 1);
 
-function countedWidthCovering(lineCols: ArrayLike<number>, share: number): number {
+function countedWidthPercentile(lineCols: ArrayLike<number>, p: number): number {
   widthCounts.fill(0);
   let n = 0;
   let top = 0;
@@ -81,7 +81,7 @@ function countedWidthCovering(lineCols: ArrayLike<number>, share: number): numbe
     if (w > top) top = w;
   }
   if (n === 0) return 1;
-  const sortedIndex = Math.min(n - 1, Math.floor((n - 1) * share));
+  const sortedIndex = Math.min(n - 1, Math.floor((n - 1) * p));
   let seen = 0;
   for (let w = 1; w <= top; w++) {
     seen += widthCounts[w];
