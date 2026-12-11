@@ -134,11 +134,16 @@ export function instanceAttribs(
   }
 }
 
-export function quadAttrib(gl: GL, p: WebGLProgram, buf: WebGLBuffer, name = 'aCorner'): void {
-  const loc = gl.getAttribLocation(p, name);
-  if (loc < 0) return;
-  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-  gl.enableVertexAttribArray(loc);
-  gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-  gl.vertexAttribDivisor(loc, 0);
+export function quadVertexArray(gl: GL, p: WebGLProgram, quad: WebGLBuffer): WebGLVertexArrayObject {
+  const vao = gl.createVertexArray()!;
+  gl.bindVertexArray(vao);
+  const loc = gl.getAttribLocation(p, 'aCorner');
+  if (loc >= 0) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, quad);
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(loc, 0);
+  }
+  gl.bindVertexArray(null);
+  return vao;
 }

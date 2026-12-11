@@ -5,7 +5,7 @@ import type { OverviewTextures } from './codetex.ts';
 import type { AtlasLevel } from './glyphatlas.ts';
 import { GlyphAtlas } from './glyphatlas.ts';
 import {
-  createProgram, instanceAttribs, quadAttrib, uniforms, unitQuad, type GL, type InstanceBuffer,
+  createProgram, instanceAttribs, quadVertexArray, uniforms, unitQuad, type GL, type InstanceBuffer,
 } from './gl.ts';
 import {
   glyphFS, glyphVS, overviewFS, overviewVS, rectFS, rectVS, spanFS, spanVS, imageVS, imageFS,
@@ -60,6 +60,7 @@ export class Passes {
   private uSpan: Record<string, WebGLUniformLocation | null>;
   private uGlyph: Record<string, WebGLUniformLocation | null>;
   private view = new Float32Array(9);
+  private vertexArrays = new Map<WebGLProgram, WebGLVertexArrayObject>();
 
   readonly pixels = new Float32Array(6);
 
@@ -74,6 +75,7 @@ export class Passes {
     this.progImage = createProgram(gl, imageVS, imageFS, 'image');
     this.progSpan = createProgram(gl, spanVS, spanFS, 'span');
     this.progGlyph = createProgram(gl, glyphVS, glyphFS, 'glyph');
+    for (const p of this.programs()) this.vertexArrays.set(p, quadVertexArray(gl, p, this.quad));
     this.uRect = uniforms(gl, this.progRect, ['uPxScale', 'uPxOrigin', 'uViewport']);
     this.uOverview = uniforms(gl, this.progOverview, [
       'uView', 'uTex', 'uTexRows', 'uSharp', 'uLangTint', 'uFamily[0]',
@@ -87,6 +89,15 @@ export class Passes {
       'uPxScale', 'uPxOrigin', 'uKind[0]', 'uAtlas', 'uCell', 'uGridCols', 'uGridRows',
       'uPhases', 'uViewport', 'uBoxPx', 'uEmWorld',
     ]);
+  }
+
+  private programs(): WebGLProgram[] {
+    return [this.progRect, this.progOverview, this.progImage, this.progSpan, this.progGlyph];
+  }
+
+  private use(p: WebGLProgram): void {
+    this.gl.useProgram(p);
+    this.gl.bindVertexArray(this.vertexArrays.get(p)!);
   }
 
   setView(cam: Camera): void {
@@ -122,7 +133,7 @@ export class Passes {
 
   useImage(exact: number): void {
     const { gl } = this;
-    gl.useProgram(this.progImage);
+    this.use(this.progImage);
     gl.uniformMatrix3fv(this.uImage.uView, false, this.view);
     this.pixelUniforms(this.uImage);
     gl.uniform1i(this.uImage.uTex, 0);
@@ -131,7 +142,6 @@ export class Passes {
     gl.uniform1f(this.uImage.uFade, 1);
     gl.uniform4f(this.uImage.uUv, 0, 0, 1, 1);
     gl.activeTexture(gl.TEXTURE0);
-    quadAttrib(gl, this.progImage, this.quad);
   }
 
   bindScreenTexture(
@@ -154,11 +164,10 @@ export class Passes {
   drawRects(b: InstanceBuffer): void {
     if (b.count === 0) return;
     const { gl } = this;
-    gl.useProgram(this.progRect);
+    this.use(this.progRect);
     this.pixelUniforms(this.uRect);
     gl.uniform2f(this.uRect.uViewport, this.viewW, this.viewH);
     b.upload();
-    quadAttrib(gl, this.progRect, this.quad);
     gl.bindBuffer(gl.ARRAY_BUFFER, b.buf);
     instanceAttribs(gl, this.progRect, RECT_STRIDE, [
       ['aRect', 4, 0], ['aFill', 4, 4], ['aBorder', 4, 8],
@@ -175,7 +184,7 @@ export class Passes {
     for (const b of byChunk.values()) if (b.count > 0) any = true;
     if (!any) return;
 
-    gl.useProgram(this.progOverview);
+    this.use(this.progOverview);
     gl.uniformMatrix3fv(this.uOverview.uView, false, this.view);
     gl.uniform1i(this.uOverview.uTex, 0);
     gl.uniform1f(this.uOverview.uSharp, sharpen ? 1 : 0);
@@ -189,7 +198,6 @@ export class Passes {
       gl.bindTexture(gl.TEXTURE_2D_ARRAY, textures.texture(ci, chi));
       gl.uniform1f(this.uOverview.uTexRows, textures.texRowsOf(ci));
       b.upload();
-      quadAttrib(gl, this.progOverview, this.quad);
       gl.bindBuffer(gl.ARRAY_BUFFER, b.buf);
       instanceAttribs(gl, this.progOverview, OVERVIEW_STRIDE, [
         ['aRect', 4, 0], ['aUv', 4, 4], ['aMeta', 3, 8],
@@ -222,11 +230,10 @@ export class Passes {
   drawSpans(b: InstanceBuffer, flat: Float32Array): void {
     if (b.count === 0) return;
     const { gl } = this;
-    gl.useProgram(this.progSpan);
+    this.use(this.progSpan);
     gl.uniformMatrix3fv(this.uSpan.uView, false, this.view);
     gl.uniform3fv(this.uSpan['uKind[0]'], flat);
     b.upload();
-    quadAttrib(gl, this.progSpan, this.quad);
     gl.bindBuffer(gl.ARRAY_BUFFER, b.buf);
     instanceAttribs(gl, this.progSpan, SPAN_STRIDE, [['aRect', 4, 0], ['aKindFade', 2, 4]]);
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, b.count);
@@ -240,7 +247,7 @@ export class Passes {
     b: InstanceBuffer,
   ): void {
     const { gl } = this;
-    gl.useProgram(this.progGlyph);
+    this.use(this.progGlyph);
     this.pixelUniforms(this.uGlyph);
     gl.uniform3fv(this.uGlyph['uKind[0]'], ink);
     gl.uniform1i(this.uGlyph.uAtlas, 0);
@@ -254,7 +261,6 @@ export class Passes {
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, level.tex);
     b.upload();
-    quadAttrib(gl, this.progGlyph, this.quad);
     gl.bindBuffer(gl.ARRAY_BUFFER, b.buf);
     instanceAttribs(gl, this.progGlyph, GLYPH_STRIDE, [
       ['aPosGlyph', 4, 0], ['aSizeFade', 2, 4],
@@ -264,7 +270,8 @@ export class Passes {
 
   dispose(): void {
     const { gl } = this;
-    for (const p of [this.progRect, this.progOverview, this.progImage, this.progSpan, this.progGlyph]) gl.deleteProgram(p);
+    for (const p of this.programs()) gl.deleteProgram(p);
+    for (const vao of this.vertexArrays.values()) gl.deleteVertexArray(vao);
     gl.deleteBuffer(this.quad);
   }
 }
