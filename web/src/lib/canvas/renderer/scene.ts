@@ -297,6 +297,8 @@ const OVER_ALPHA = 2.5;
 const GAP_PX = 2;
 const GAP_OF_LINE = 0.16;
 
+const NO_RUN = -1;
+
 /**
  * How much of its brightness a panel keeps while a search passes it by.
  *
@@ -3231,8 +3233,11 @@ export class Scene {
     const line = lineAtRow(f.rows, row);
     this.riLine = line;
     this.riWrap = row - f.rows[line];
-    this.riY =
-      f.node.y + textOriginY + (row - column * f.node.geom.linesPerColumn) * metrics.lineHeight;
+    this.riY = this.rowY(f, row, column);
+  }
+
+  private rowY(f: SceneFile, row: number, column: number): number {
+    return f.node.y + textOriginY + (row - column * f.node.geom.linesPerColumn) * metrics.lineHeight;
   }
 
   private pushSpans(
@@ -3693,42 +3698,60 @@ export class Scene {
     // up at all.
     const thick = Math.max(GAP_PX / zoom, metrics.lineHeight * GAP_OF_LINE);
 
+    const lh = metrics.lineHeight;
     for (const [c, colX, firstRow, lastRow] of this.visibleRuns(f, vx0, vy0, vx1, vy1)) {
-      for (let row = firstRow; row <= lastRow; row++) {
-        this.rowInfo(f, row, c);
-        const line = this.riLine;
-        const wrap = this.riWrap;
-        const y = this.riY;
-        const st = f.data.lineState[line];
-        if (st === LineState.Unchanged) continue;
-        const color = this.changeColour(st);
-
-        if (st === LineState.GapAbove || st === LineState.GapBelow) {
-          // On the row that carries the edge in question: the first row of the
-          // line for a gap above it, the last for a gap below it. A wrapped
-          // line has several rows and the gap is at one boundary, not at each.
-          const below = st === LineState.GapBelow;
-          const rows = f.rows[line + 1] - f.rows[line];
-          if (below ? wrap !== rows - 1 : wrap !== 0) continue;
-          const edge = below ? y + metrics.lineHeight : y;
-          // Through the margin as well, so it reads as a cut across the column
-          // rather than as an underline belonging to the code.
-          this.pushRect(
-            this.fgRects, colX - w - 1, edge - thick / 2, colW + w + 1, thick,
-            color, 0.9 * fade, 0, 0,
-          );
-          continue;
+      let bandFrom = firstRow;
+      let bandColour = NO_RUN;
+      let markFrom = firstRow;
+      let markColour = NO_RUN;
+      for (let row = firstRow; row <= lastRow + 1; row++) {
+        let band = NO_RUN;
+        let mark = NO_RUN;
+        let st: number = LineState.Unchanged;
+        if (row <= lastRow) {
+          this.rowInfo(f, row, c);
+          st = f.data.lineState[this.riLine];
+          if (st !== LineState.Unchanged && st !== LineState.GapAbove && st !== LineState.GapBelow) {
+            // The band covers every row a wrapped line occupies: the change is
+            // the whole line, however many rows it takes to show it.
+            band = this.changeColour(st);
+            // One marker per source line, on its first row: a wrapped line is
+            // one change, not three.
+            if (this.riWrap === 0) mark = band;
+          }
         }
+        if (band !== bandColour) {
+          if (bandColour !== NO_RUN) {
+            this.pushBand(colX, this.rowY(f, bandFrom, c), colW, (row - bandFrom) * lh, bandColour, BAND_MIX * fade, over);
+          }
+          bandColour = band;
+          bandFrom = row;
+        }
+        if (mark !== markColour) {
+          if (markColour !== NO_RUN) {
+            this.pushRect(
+              this.fgRects, colX - w - 1, this.rowY(f, markFrom, c), w, (row - markFrom) * lh,
+              markColour, 0.85 * fade, 0, 0,
+            );
+          }
+          markColour = mark;
+          markFrom = row;
+        }
+        if (st !== LineState.GapAbove && st !== LineState.GapBelow) continue;
 
-        // The band covers every row a wrapped line occupies: the change is the
-        // whole line, however many rows it takes to show it.
-        this.pushBand(colX, y, colW, color, BAND_MIX * fade, over);
-
-        // One marker per source line, on its first row: a wrapped line is one
-        // change, not three.
-        if (wrap !== 0) continue;
+        // On the row that carries the edge in question: the first row of the
+        // line for a gap above it, the last for a gap below it. A wrapped
+        // line has several rows and the gap is at one boundary, not at each.
+        const line = this.riLine;
+        const below = st === LineState.GapBelow;
+        const rows = f.rows[line + 1] - f.rows[line];
+        if (below ? this.riWrap !== rows - 1 : this.riWrap !== 0) continue;
+        const edge = below ? this.riY + lh : this.riY;
+        // Through the margin as well, so it reads as a cut across the column
+        // rather than as an underline belonging to the code.
         this.pushRect(
-          this.fgRects, colX - w - 1, y, w, metrics.lineHeight, color, 0.85 * fade, 0, 0,
+          this.fgRects, colX - w - 1, edge - thick / 2, colW + w + 1, thick,
+          this.changeColour(st), 0.9 * fade, 0, 0,
         );
       }
     }
@@ -3785,13 +3808,15 @@ export class Scene {
    * an alpha, because behind the texture it would show only between the
    * texels of ink, and at that zoom there is no text to keep legible.
    */
-  private pushBand(x: number, y: number, w: number, colour: number, mix: number, over: boolean): void {
+  private pushBand(
+    x: number, y: number, w: number, h: number, colour: number, mix: number, over: boolean,
+  ): void {
     if (mix <= 0.004) return;
     if (over) {
-      this.pushRect(this.fgRects, x, y, w, metrics.lineHeight, colour, Math.min(1, mix * OVER_ALPHA), 0, 0);
+      this.pushRect(this.fgRects, x, y, w, h, colour, Math.min(1, mix * OVER_ALPHA), 0, 0);
     } else {
       this.pushRect(
-        this.bgRects, x, y, w, metrics.lineHeight,
+        this.bgRects, x, y, w, h,
         bandColour(this.pal.surface.panelBg, colour, mix), 1, 0, 0,
       );
     }
@@ -3816,7 +3841,6 @@ export class Scene {
     if (!ch) return;
     const [vx0, vx1] = [-Infinity, Infinity];
     const colW = columnWidth(f.node.geom);
-    const g = f.node.geom;
 
     // Not its turn yet.
     if (ch.t < 0) return;
@@ -3832,16 +3856,20 @@ export class Scene {
       ? CHANGE_MIX * (1 - e)
       : BAND_MIX + (CHANGE_MIX - BAND_MIX) * (1 - e);
     for (const [c, colX, firstRow, lastRow] of this.visibleRuns(f, vx0, vy0, vx1, vy1)) {
-      for (const line of rows) {
-        // Every screen row this source line occupies.
-        const from = f.rows[line];
-        const to = line + 1 <= f.data.lineCount ? f.rows[line + 1] : from + 1;
-        for (let row = from; row < to; row++) {
-          if (row < firstRow || row > lastRow) continue;
-          const y = f.node.y + textOriginY + (row - c * g.linesPerColumn) * metrics.lineHeight;
+      let runFrom = 0;
+      let runTo = 0;
+      for (let k = 0; k <= rows.length; k++) {
+        const line = rows[k];
+        const from = k < rows.length ? f.rows[line] : Infinity;
+        if (from !== runTo) {
+          const a = Math.max(runFrom, firstRow);
+          const b = Math.min(runTo, lastRow + 1);
           // Pushed after the standing bands, so a change overrides one.
-          this.pushBand(colX, y, colW, colour, mix, over);
+          if (b > a) this.pushBand(colX, this.rowY(f, a, c), colW, (b - a) * metrics.lineHeight, colour, mix, over);
+          if (k === rows.length) break;
+          runFrom = from;
         }
+        runTo = line + 1 <= f.data.lineCount ? f.rows[line + 1] : from + 1;
       }
     }
   }
