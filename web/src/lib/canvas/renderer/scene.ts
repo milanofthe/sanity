@@ -12,7 +12,7 @@
 import { Camera } from '$lib/canvas/camera';
 import { mediaKey } from '$lib/canvas/mediakey';
 import { clock } from '$lib/canvas/clock';
-import { metrics, overview, timing } from '$lib/metrics';
+import { metrics, overview, timing, UPLOAD_BUDGET_MS } from '$lib/metrics';
 import {
   applyTo, fadeOut, finished, IDENTITY, same, settleIn, slideFrom, transformFor,
   type PanelAnim, type Transform,
@@ -182,15 +182,6 @@ export interface FrameStats {
   far: boolean;
   tileLevel: number;
 }
-
-/**
- * Time a frame may spend on the main thread writing overviews: uploading what
- * the workers sent back, handing over the files of a project being opened, and
- * asking for detail for panels that just grew large enough on screen to need
- * it, in that order. Detail is asked for after the frame is drawn, so what is
- * on screen never waits for it; what it writes shows on a later frame.
- */
-const UPLOAD_BUDGET_MS = 6;
 
 /**
  * Bytes of overview detail held per device pixel of the canvas.

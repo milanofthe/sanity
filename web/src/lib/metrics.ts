@@ -206,6 +206,15 @@ export const font = {
 } as const;
 
 /**
+ * Time a frame may spend on the main thread writing overviews: uploading what
+ * the workers sent back, handing over the files of a project being opened, and
+ * asking for detail for panels that just grew large enough on screen to need
+ * it, in that order. Detail is asked for after the frame is drawn, so what is
+ * on screen never waits for it; what it writes shows on a later frame.
+ */
+export const UPLOAD_BUDGET_MS = 6;
+
+/**
  * Longest a backend call on the way of a save or a history step may take, in
  * milliseconds, before it counts as failed.
  *
