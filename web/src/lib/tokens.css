@@ -1,20 +1,6 @@
-/* `:root` and the Mariana selector together, because Mariana *is* the default:
-   stating it twice would be two copies free to drift, and leaving the selector
-   off means a nested `data-theme="mariana"` matches nothing and inherits
-   whatever theme is active. That is what made the Mariana entry in the theme
-   menu preview the current theme instead of itself. */
 :root,
 [data-theme='mariana'] {
-	/* --- Mariana, the Sublime Text default ------------------------------------
-
-	   Values taken verbatim from Packages/Color Scheme - Default/Mariana
-	   .sublime-color-scheme, in the HSL notation Sublime writes them in, so
-	   they can be compared against the original without converting anything.
-
-	   Sublime describes a text editor, so its background becomes this app's
-	   *panel* colour and the canvas behind the panels is a step darker. That
-	   is the only liberty taken with the palette: everything a panel contains
-	   is the scheme as shipped. */
+	/* Mariana as Sublime Text ships it in Packages/Color Scheme - Default, values verbatim. */
 
 	--sublime-blue: hsl(210, 50%, 60%);
 	--sublime-blue2: hsl(210, 13%, 40%);
@@ -29,27 +15,21 @@
 	--sublime-red: hsl(357, 79%, 65%);
 	--sublime-white3: hsl(219, 28%, 88%);
 
-	/* brand: the logo's red, and a settled version for interaction */
 	--sanity-red: #ff0000;
 	--accent: var(--sublime-red);
 	--accent-deep: hsl(357, 60%, 52%);
 	--on-accent: hsl(210, 15%, 14%);
 
-	/* THE data palette: the six hues every coloured surface derives from, so
-	   a theme is a palette override and nothing else. */
-	--data-1: var(--sublime-blue); /* cool: types, structure */
-	--data-2: var(--sublime-pink); /* keywords */
-	--data-3: var(--sublime-green); /* strings, additions */
-	--data-4: var(--sublime-orange); /* numbers, modifications */
-	--data-5: var(--sublime-blue4); /* filler, punctuation */
-	--data-6: var(--sublime-red); /* deletions, errors */
+	--data-1: var(--sublime-blue);
+	--data-2: var(--sublime-pink);
+	--data-3: var(--sublime-green);
+	--data-4: var(--sublime-orange);
+	--data-5: var(--sublime-blue4);
+	--data-6: var(--sublime-red);
 
-	/* direction derived colours mix towards: a dark theme lightens a hue to
-	   make it legible, a light theme darkens it */
 	--ink-mix: #ffffff;
 	--ground-mix: #000000;
 
-	/* neutrals: the scheme's background is the panel, the canvas is darker */
 	--bg: hsl(210, 15%, 13%);
 	--bg-panel: var(--sublime-blue3);
 	--bg-inset: hsl(210, 15%, 18%);
@@ -61,7 +41,6 @@
 	--text-dim: var(--sublime-blue6);
 	--text-faint: var(--sublime-blue4);
 
-	/* code token colours, one per wire-format Kind, in the order of wire.ts */
 	--tok-plain: var(--text);
 	--tok-comment: var(--sublime-blue6);
 	--tok-doc-comment: color-mix(in srgb, var(--sublime-blue6) 80%, var(--sublime-blue5));
@@ -75,56 +54,36 @@
 	--tok-constant: var(--sublime-red);
 	--tok-attribute: var(--sublime-orange3);
 
-	/* the same twelve, damped for the overview textures: most of a line of
-	   code is identifiers and punctuation, and at full strength they average
-	   down to a grey smear that makes every file look alike */
 	--ov-plain: color-mix(in srgb, var(--text) 55%, var(--bg-panel));
 	--ov-variable: color-mix(in srgb, var(--text) 62%, var(--bg-panel));
 	--ov-punctuation: color-mix(in srgb, var(--data-5) 70%, var(--bg-panel));
 	--ov-type: color-mix(in srgb, var(--data-1) 88%, var(--ground-mix));
 	--ov-function: color-mix(in srgb, var(--tok-function) 92%, var(--ground-mix));
 
-	/* change state */
 	--added: var(--sublime-green);
 	--modified: var(--sublime-orange);
 	--deleted: var(--sublime-red);
 
-	/* canvas surfaces the renderer draws */
 	--canvas-bg: var(--bg);
 	--panel-bg: var(--bg-panel);
 	--panel-bg-alt: var(--bg-inset);
 	--dir-bg: hsl(210, 15%, 10%);
 	--dir-label: var(--text-faint);
 	--panel-label: var(--text-dim);
-	/* a file kept only as a placeholder: present, deliberately not readable */
 	--reduced-bg: hsl(210, 14%, 16%);
 	--reduced-ink: hsl(210, 13%, 34%);
-	/* the sheet a document's page is drawn on. Kept light in every
-	   theme: a PDF is black ink on transparency, so what is behind it
-	   decides whether it can be read at all, and the same holds for the
-	   plots a repository is full of. */
 	--paper: hsl(210, 22%, 95%);
 
-	/* semantic status */
 	--ok: var(--data-3);
 	--warn: var(--data-4);
 	--error: var(--data-6);
 
-	/* type */
 	--font-ui: -apple-system, system-ui, 'Segoe UI', sans-serif;
 	--font-mono: 'SF Mono', ui-monospace, 'JetBrains Mono', Menlo, monospace;
-	/* Three sizes, which is what the interface turned out to need: a label,
-	   a number or a secondary line, and everything else. There were five;
-	   the two largest were used by nothing, and a size that exists but is
-	   never chosen is an invitation to choose it for the wrong reason. */
 	--fs-xxs: 9px;
 	--fs-xs: 11px;
 	--fs-s: 12px;
 
-	/* --- spacing: five steps, and nothing between them -------------------
-	   Square, like the logo's frame. Every gap, padding and inset in the
-	   interface is one of these five: a component that picks 5px or 7px
-	   because it looked right is a component that lines up with nothing. */
 	--sp-0: 2px;
 	--sp-1: 4px;
 	--sp-2: 8px;
@@ -133,19 +92,11 @@
 	--radius: 0px;
 	--sep-w: 1px;
 
-	/* --- heights: four, for the four kinds of box there are ---------------
-	   A mark is the little square a checkbox or an icon sits in, a control is
-	   a switch or a segmented button, a field is an input, a row is a line in
-	   a menu. Anything taller is a surface and sizes itself from its rows. */
 	--h-mark: 14px;
 	--h-ctl: 18px;
 	--h-field: 24px;
-	/* Fixed rather than derived from content: rows that size themselves do
-	   not line up, and one whose intrinsic height collapses takes its label
-	   out of its own box. */
 	--h-row: 26px;
 
-	/* --- widths: five, for the surfaces and the controls that have one ---- */
 	--w-switch: 26px;
 	--w-mode: 116px;
 	--w-menu-s: 190px;
@@ -157,38 +108,19 @@
 	--tree-indent: var(--sp-3);
 	--tree-guide: var(--border-strong);
 
-	/* Letter spacing, for the one place type is tracked out: a label set in
-	   capitals. Everything else is set as the font was drawn. */
 	--track-caps: 0.09em;
 
-	/* The shadow under a surface that floats over the canvas. One value, so a
-	   menu and a context menu cannot drift apart. */
 	--shadow-sheet: 0 var(--sp-2) calc(2 * var(--sp-3)) rgba(0, 0, 0, 0.35);
 
-	/* --- motion: two durations, because there are two kinds of change -----
-	   One for a control answering a click, one for something moving across
-	   the interface. Anything slower belongs to the canvas, which has its own
-	   timings in metrics.ts. */
 	--dur-1: 80ms;
 	--dur-2: 160ms;
 
-	/* chrome dimensions */
 	--toolbar-h: 34px;
 	--statusbar-h: 24px;
 
-	/* Older names, kept so nothing breaks while the components move over. */
-	--field-h: var(--h-field);
-	--menu-w: var(--w-menu-m);
-	--row-h: var(--h-row);
-
-	/* how far a directory's frame rotates towards its own hue, and how much of
-	   that reaches its fill. A monochrome theme sets the first to zero. */
 	--dir-tint: 0.55;
 	--dir-wash: 0.1;
 
-	/* stacking order, one scale for the whole app: every z-index references a
-	   token, so a new surface can be placed without hunting for the number it
-	   has to beat. Ascending = painted later. */
 	--z-canvas: 0;
 	--z-labels: 10;
 	--z-chrome: 20;
@@ -198,13 +130,8 @@
 	--z-tooltip: 100;
 }
 
-/* --- themes: token overrides on <html data-theme="..."> -------------------
-   Each is a Sublime Text default scheme, values verbatim from
-   Packages/Color Scheme - Default. Only the neutrals are re-derived, because
-   Sublime has one background and this app needs a canvas, a panel, an inset
-   and a directory ground. */
-
 [data-theme='monokai'] {
+	/* Monokai as Sublime Text ships it in Packages/Color Scheme - Default, values verbatim. */
 	--sublime-black3: hsl(70, 8%, 15%);
 	--sublime-blue: hsl(190, 81%, 67%);
 	--sublime-orange: hsl(32, 98%, 56%);
@@ -262,8 +189,7 @@
 }
 
 [data-theme='breakers'] {
-	/* Mariana's hues on a light ground, so the derivation has to darken
-	   rather than lighten. */
+	/* Breakers as Sublime Text ships it in Packages/Color Scheme - Default, values verbatim. */
 	--ink-mix: #000000;
 	--ground-mix: #ffffff;
 
@@ -324,27 +250,6 @@
 }
 
 [data-theme='sanity'] {
-	/* --- Sanity's own: the signature red, white, and charcoal ---------------
-
-	   Built from three colours, and for a while that was all it had: red for
-	   what a language reserves to itself, white for the names a program gives
-	   things, greys for the structure around them, and the differentiation
-	   coming from value rather than hue.
-
-	   It reads well and it says too little. With two hues, a string and a
-	   comment and an identifier are three shades of the same grey, and the
-	   only thing that stands out of a panel is whatever the language happens
-	   to reserve. So four more hues, and the rule that keeps them from turning
-	   this into another rainbow scheme: the red is the only saturated colour
-	   here. The others sit at a quarter to a third of its chroma, so they read
-	   as greys with a direction rather than as colours competing with the
-	   accent, and the red still means "the language said this, not you".
-
-	   Directory tinting stays off. Rotating hues per directory is the one
-	   thing a scheme built around a single accent must not do, and the four
-	   new tints are quiet on purpose, which is the opposite of what a
-	   navigation colour needs. Depth reads through the wash and the border
-	   weight instead. */
 
 	--dir-tint: 0;
 	--dir-wash: 0.16;
@@ -352,16 +257,12 @@
 	--ink-mix: #ffffff;
 	--ground-mix: #000000;
 
-	/* the logo's red, then two steps for interaction and for text on charcoal */
 	--sanity-red: #ff0000;
 	--red-ink: #ff2020;
 	--red-mid: #ff5050;
 	--red-soft: #ff8a8a;
 	--red-deep: #c40000;
 
-	/* The quiet four. Saturation 20 to 30 percent against the red's 100, all
-	   at roughly the luminance of the dimmed text, so they separate token
-	   kinds without any of them shouting. */
 	--steel: #93a9bd;
 	--sage: #9db89b;
 	--amber: #d3b184;
@@ -371,7 +272,6 @@
 	--accent-deep: var(--red-deep);
 	--on-accent: #ffffff;
 
-	/* Six hues now, in the slots everything derived from them already uses. */
 	--data-1: var(--steel);
 	--data-2: var(--mauve);
 	--data-3: var(--sage);
@@ -390,9 +290,6 @@
 	--text-dim: #9aa0a6;
 	--text-faint: #656b71;
 
-	/* Keywords keep the red, because that is the one thing the accent should
-	   mark. Names a program gives things stay white. Everything a language
-	   hands over as a value gets one of the quiet hues. */
 	--tok-plain: #e6e8ea;
 	--tok-comment: #5c6368;
 	--tok-doc-comment: #6f777d;
@@ -412,11 +309,6 @@
 	--ov-type: color-mix(in srgb, var(--tok-type) 82%, var(--bg-panel));
 	--ov-function: color-mix(in srgb, var(--tok-function) 76%, var(--bg-panel));
 
-	/* Now that there are hues, the change marks use the ones everyone already
-	   reads: added is green, removed is red. This was white for added, on the
-	   grounds that the theme had one hue and intensity was all it had, and a
-	   white band next to a red one reads as two strengths of the same thing
-	   rather than as two opposite things. */
 	--added: var(--sage);
 	--modified: var(--amber);
 	--deleted: var(--sanity-red);
@@ -431,11 +323,7 @@
 	--error: var(--red-ink);
 }
 
-/* --- Nord ------------------------------------------------------------------
-
-   Arctic Ice Studio's palette, the nord colours verbatim. nord0 is the editor
-   background, so it becomes the panel and the canvas goes a step darker, the
-   same liberty the Mariana mapping takes. */
+/* Nord, values verbatim from https://www.nordtheme.com/docs/colors-and-palettes */
 
 [data-theme='nord'] {
 	--nord0: #2e3440;
@@ -496,10 +384,7 @@
 	--paper: #eceff4;
 }
 
-/* --- Gruvbox ---------------------------------------------------------------
-
-   Pavel Pertsev's dark medium variant. The warmest scheme here, and the one
-   that makes the treemap read as paper rather than as a screen. */
+/* Gruvbox dark medium, values verbatim from https://github.com/morhetz/gruvbox */
 
 [data-theme='gruvbox'] {
 	--gb-bg: #282828;
@@ -560,10 +445,7 @@
 	--paper: #fbf1c7;
 }
 
-/* --- One -------------------------------------------------------------------
-
-   Atom's One Dark, which is what most editors ship as their default now, so
-   it is the one scheme here that will already look familiar. */
+/* One Dark, values verbatim from https://github.com/atom/atom/tree/master/packages/one-dark-syntax */
 
 [data-theme='one'] {
 	--one-bg: #282c34;
@@ -621,14 +503,9 @@
 	--paper: hsl(220, 24%, 95%);
 }
 
-/* --- Solar -----------------------------------------------------------------
-
-   Ethan Schoonover's Solarized, light variant, values verbatim. The second
-   light scheme, and a very different one from Breakers: its ground is warm
-   paper rather than white, which is the whole point of the design. */
+/* Solarized light, values verbatim from https://ethanschoonover.com/solarized/ */
 
 [data-theme='solar'] {
-	/* Light, so derived colours darken instead of lightening. */
 	--ink-mix: #000000;
 	--ground-mix: #ffffff;
 

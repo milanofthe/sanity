@@ -52,7 +52,7 @@
 		display: flex;
 		align-items: center;
 		align-self: center;
-		height: var(--field-h);
+		height: var(--h-field);
 		margin-right: var(--sp-2);
 		border: var(--sep-w) solid var(--border);
 		border-radius: var(--radius);

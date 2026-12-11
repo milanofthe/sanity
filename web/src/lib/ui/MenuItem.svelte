@@ -54,7 +54,7 @@
 		align-items: center;
 		gap: var(--sp-2);
 		width: 100%;
-		min-height: var(--row-h);
+		min-height: var(--h-row);
 		padding: 0 var(--sp-3);
 		border: none;
 		color: var(--text-dim);

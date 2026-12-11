@@ -13,7 +13,7 @@
 	let {
 		open = false,
 		label,
-		width = 'var(--menu-w)',
+		width = 'var(--w-menu-m)',
 		full = false,
 		ontoggle,
 		onclose,

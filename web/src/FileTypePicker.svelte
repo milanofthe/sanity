@@ -169,7 +169,7 @@
 		grid-template-columns: minmax(0, 1fr) var(--w-count) var(--w-lines) var(--w-mode);
 		align-items: center;
 		gap: var(--sp-2);
-		min-height: var(--row-h);
+		min-height: var(--h-row);
 		padding: 0 var(--sp-3);
 	}
 	.picker {

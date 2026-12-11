@@ -91,7 +91,7 @@
 		   so the icon and the text are centred by the same rule and share a
 		   mid line. With the height coming from padding they were centred
 		   against different boxes and the text sat a pixel low. */
-		height: var(--field-h);
+		height: var(--h-field);
 		padding: 0 var(--sp-2);
 		border: var(--sep-w) solid var(--border);
 		border-radius: var(--radius);
