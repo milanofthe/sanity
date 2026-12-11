@@ -3,14 +3,15 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
-use sanity_core::scan;
+use sanity_core::constants::PANEL_WIDTH_PERCENTILE;
+use sanity_core::scan::{self, width_percentile};
 use serde::Serialize;
 use tauri::ipc::Response;
 use tauri::{Emitter, Manager, State};
 
-use crate::constants::{CORES_PER_SCAN_READER, IGNORED_CAP, PANEL_WIDTH_PERCENTILE, SAMPLE_COLS};
+use crate::constants::{CORES_PER_SCAN_READER, IGNORED_CAP, SAMPLE_COLS};
 use crate::{
-    framed, groups_from, has_panel, ignored_info, lang_by_extension, start_watch, width_percentile, AppState,
+    framed, groups_from, has_panel, ignored_info, lang_by_extension, start_watch, AppState,
     FileInfo, Held, Locked, MediaInfo, Repo, ScanResult,
 };
 

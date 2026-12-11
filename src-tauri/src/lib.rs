@@ -8,17 +8,17 @@ mod history;
 mod scanjob;
 mod video;
 
-use sanity_core::constants::THUMB_MAX;
+use sanity_core::constants::{PANEL_WIDTH_PERCENTILE, THUMB_MAX};
 use sanity_core::find;
 use sanity_watch::{self as watch, is_under, reconcile, DirIndex, WatchSlot};
-use sanity_core::scan::{self, ScannedFile};
+use sanity_core::scan::{self, width_percentile, ScannedFile};
 use sanity_core::wire::{encode, pack_payloads, FileData, FLAG_BINARY};
 use serde::Serialize;
 use tauri::ipc::Response;
 use tauri::{Emitter, Manager, State};
 
 use constants::{
-    FNV1A_OFFSET, FNV1A_PRIME, PANEL_WIDTH_PERCENTILE, THUMB_CACHE_KEEP, THUMB_CACHE_MAX, WAKE_CHECK_PERIOD,
+    FNV1A_OFFSET, FNV1A_PRIME, THUMB_CACHE_KEEP, THUMB_CACHE_MAX, WAKE_CHECK_PERIOD,
 };
 
 pub(crate) trait Locked<T> {
@@ -164,17 +164,6 @@ impl AppState {
     fn take_staged(&self) -> Option<PathBuf> {
         self.save_to.locked().take()
     }
-}
-
-// Mirrors `widthPercentile` in web/src/lib/canvas/data/synth.ts, so that a synthetic repo lays out as a real one.
-fn width_percentile(line_cols: &[u16], p: f64) -> u32 {
-    let mut v: Vec<u16> = line_cols.iter().copied().filter(|&c| c > 0).collect();
-    if v.is_empty() {
-        return 1;
-    }
-    v.sort_unstable();
-    let idx = (((v.len() - 1) as f64) * p).floor() as usize;
-    v[idx].max(1) as u32
 }
 
 fn extension_of(path: &str) -> String {
@@ -1358,19 +1347,5 @@ mod tests {
         assert_eq!(extension_of(".gitignore"), "(none)");
         assert_eq!(extension_of("a/.env"), "(none)");
         assert_eq!(extension_of("x/y.MD"), "md");
-    }
-
-    #[test]
-    fn percentile_ignores_blank_lines() {
-        let cols: Vec<u16> = vec![0, 0, 20, 22, 24, 21, 23, 20, 22, 300];
-        let p = width_percentile(&cols, 0.9);
-        assert!(p < 100, "percentile {p} followed the outlier");
-        assert!(p >= 20);
-    }
-
-    #[test]
-    fn percentile_of_empty_is_one() {
-        assert_eq!(width_percentile(&[], 0.9), 1);
-        assert_eq!(width_percentile(&[0, 0], 0.9), 1);
     }
 }

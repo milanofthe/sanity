@@ -44,11 +44,6 @@ reason = "The choice of VP9 over H.264 for the AppImage is a licensing decision,
 
 [[reported]]
 check = "comment"
-match = '^src-tauri/src/lib\.rs: // Mirrors `widthPercentile`'
-reason = "width_percentile and widthPercentile in web/src/lib/canvas/data/synth.ts must agree, and no test spans the two languages, because the TypeScript side has no fixture shared with the Rust side."
-
-[[reported]]
-check = "comment"
 match = '^src-tauri/src/lib\.rs: // Decoded here, because 119 screenshots'
 reason = "This is the measurement behind decoding thumbnails in the backend, which has no issue to link to."
 
