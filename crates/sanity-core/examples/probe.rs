@@ -1,7 +1,3 @@
-//! What the header readers make of real files.
-//!
-//! Run with: cargo run --release -p sanity-core --example probe -- <file>...
-
 use sanity_core::media;
 
 fn main() {

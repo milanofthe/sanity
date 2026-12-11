@@ -1,15 +1,5 @@
-//! How close `scan::estimate` comes to reading a file, and how much faster
-//! it is: the numbers behind laying a project out before it has been read.
-//!
-//!   cargo run --release -p sanity-core --example estimate -- <path>...
-//!
-//! Measured over sane, rapidmesh, pathsim and fastsim: nine files in ten
-//! within 3 percent, three in four exact, in 8 to 24 ms against 43 to 832 to
-//! read them. The worst are files whose lines differ wildly in length, such
-//! as a minified bundle whose first line is most of it; reading corrects
-//! them.
-
 use sanity_core::scan;
+use sanity_core::wire::FLAG_BINARY;
 use std::time::Instant;
 fn main() {
     for r in std::env::args().skip(1) {
@@ -25,7 +15,7 @@ fn main() {
         let mut errs: Vec<f64> = Vec::new();
         for (e, r) in est.iter().zip(&real) {
             let (Some(e), Some((d, i))) = (e, r) else { continue };
-            let rb = d.flags & 2 != 0 && i.media.is_none();
+            let rb = d.flags & FLAG_BINARY != 0 && i.media.is_none();
             if e.binary != rb { binmis += 1; }
             if e.binary || e.media.is_some() || rb { continue; }
             n += 1;

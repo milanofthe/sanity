@@ -1,7 +1,3 @@
-//! Print a file's spans next to its text, so highlighting can be eyeballed.
-//!
-//!   cargo run -p sanity-core --example spans -- <file> [from] [count]
-
 use sanity_core::wire::{span_col, span_kind, span_len, Kind};
 
 fn kind_name(k: u8) -> &'static str {
@@ -47,10 +43,8 @@ fn main() {
             .map(|&s| {
                 let c = span_col(s) as usize;
                 let l = span_len(s) as usize;
-                // The text the span actually covers, so a span sitting one
-                // column off the word is visible rather than plausible.
-                let shown: String = line.chars().skip(c).take(l).collect();
-                format!("{}:{:?}", kind_name(span_kind(s)), shown)
+                let covered_text: String = line.chars().skip(c).take(l).collect();
+                format!("{}:{:?}", kind_name(span_kind(s)), covered_text)
             })
             .collect();
         println!("{:>5} | {}", i + 1, spans.join(" "));

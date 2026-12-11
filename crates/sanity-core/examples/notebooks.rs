@@ -1,7 +1,3 @@
-//! What reading a notebook as its cells does to the numbers.
-//!
-//! Run with: cargo run --release -p sanity-core --example notebooks -- <repo>
-
 use sanity_core::{notebook, scan};
 
 fn main() {
