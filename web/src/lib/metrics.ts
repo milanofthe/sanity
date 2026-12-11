@@ -343,3 +343,68 @@ export const FAR_LEAVE = 3000;
  * files, on every frame for four minutes.
  */
 export const REST_MIN_MS = 250;
+
+/**
+ * Bytes per device pixel of the canvas that pictures may hold on the GPU,
+ * above a floor of 64 MB, so that their budget follows the screen.
+ *
+ * At rest every picture on screen is made for exactly the pixels it covers,
+ * so together they are at most one screen of them: four bytes each and a
+ * third again for the mip chain, 5.4 per pixel. A picture fading in holds the
+ * one it replaces until the fade is done, which doubles that for a moment, and
+ * what was just panned past is worth keeping. A fixed 64 MB was less than one
+ * screen of 5K: sixteen pictures in view came to 96 MB, the ones on screen
+ * were evicted to make room for themselves, asked for again at once, and the
+ * pictures flickered for as long as the view held still.
+ */
+export const MEDIA_BYTES_PER_PIXEL = 16;
+
+/**
+ * Main-thread milliseconds per frame that bringing pictures in may take,
+ * charged with the uploads only, since the decoding runs off the main thread.
+ *
+ * Charging the decode was charging the budget for work the frame never did:
+ * a hundred thumbnails, whose uploads cost 1.3 ms each, were paced as though
+ * they cost six. On a folder of 118 pictures, from the canvas appearing to the
+ * last thumbnail on screen, it took 725 ms at 8 and 528 ms at 16, with the same
+ * frame times. Twelve of a sixteen millisecond frame is a floor under the rest
+ * of the scene rather than a number the pictures needed. A fixed gap of 16 ms
+ * between starts, from when a decode meant reading a multi-megabyte source,
+ * made 118 thumbnails of 128 pixels take 2.5 s to appear, one per frame, while
+ * the work itself was under a second.
+ */
+export const MEDIA_FRAME_BUDGET_MS = 12;
+
+/**
+ * Picture level, in pixels of width, up to which a request starts at once,
+ * without waiting for the camera to hold still.
+ *
+ * The waiting is there so that a pan does not spend the frame decoding
+ * sources it will have moved past. A thumbnail costs about a millisecond, it
+ * is what every small panel is drawn from at any zoom, and the next camera
+ * move does not throw it away. On a folder of 118 pictures with the wait,
+ * nothing started until the opening camera flight had finished, and the
+ * first thumbnail appeared at 700 ms.
+ */
+export const MEDIA_CHEAP_LEVEL = 128;
+
+/**
+ * Milliseconds the camera has to hold still before a picture drawn from far
+ * too little is decoded, against 100 ms for any other picture.
+ *
+ * Two frames and not zero: without the wait, a zoom sweep pulled full-size
+ * textures for every picture it passed through, 43 decodes and 58 MB held for
+ * panels that were gone by the time they arrived.
+ */
+export const MEDIA_URGENT_QUIET_MS = 32;
+
+/**
+ * Pixels a picture may fall short of its rect in height and still be
+ * resampled onto it rather than asked for again.
+ *
+ * A page is rendered at the width it is asked for and comes back at its own
+ * height, which rounds a pixel to either side of the height of the rect, and
+ * falling through to the largest size for that rendered pages at 4096 pixels,
+ * 800 ms each, for one pixel.
+ */
+export const MEDIA_ROUNDING_PX = 2;
