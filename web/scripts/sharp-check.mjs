@@ -1,52 +1,7 @@
-// Asserts the overview texture is not being smeared vertically.
-//
-// The texture holds one texel per screen row of a panel, so vertically it sits
-// at exactly 1:1 when a line is one pixel tall and is magnified by the
-// pixels-per-line factor above that. Measured across the hand-over band:
-// 1.8x at 1.8 px/line, 3.2x at 3.2, while the texture is still the dominant
-// representation. Plain bilinear over that smears each line of code into its
-// neighbours, and what you see is a soft canvas just before the token bars
-// arrive. Horizontally there is no such problem: 128 texels cover at most 120
-// characters.
-//
-// Measured as the root mean square of the difference between one row of pixels
-// and the next, compared against the same frame with the sharpening off.
-//
-// Squared, and that is the whole trick. The mean *absolute* difference is
-// invariant under monotone interpolation: bilinear spreads one step of height
-// H over three pixels as three steps of H/3, which sums to exactly the same
-// total. Measured it, got 80.67 both ways, and the toggle was demonstrably
-// changing a hundred thousand pixels. Squaring distinguishes one big step from
-// three small ones, which is precisely the difference between sharp and
-// smeared.
-
 import { decodePng } from './png.mjs';
-import { base, frameOnScreen, launch, settled, src } from './browser.mjs';
+import { frameOnScreen, launch, loadApp, settled } from './browser.mjs';
 
-const browser = await launch();
-// Two device pixels per CSS pixel, because that is the display this is for
-// and because it doubles the magnification: the level-of-detail bands are in
-// CSS pixels while the texture is sampled in device pixels, so at 1.8 CSS
-// px/line a retina screen is stretching one texel over 3.6 device pixels.
-const page = await browser.newPage({ viewport: { width: 900, height: 600 }, deviceScaleFactor: 2 });
-page.on('pageerror', (e) => console.log(`[error] ${e.message}`));
-await page.goto(`${base}/?${src}`, { waitUntil: 'load' });
-await page.waitForFunction(
-  () => {
-    const t = document.querySelector('footer')?.textContent ?? '';
-    return t.length > 0 && !t.includes('indexing');
-  },
-  null,
-  { timeout: 180000 },
-);
-await settled(page);
-
-/** Root mean square difference between vertically adjacent pixels. */
-function verticalContrast(png) {
-  const { width, height, data } = decodePng(png);
-  // The canvas only: clear of the toolbar and the status bar.
-  const top = Math.round(height * 0.1);
-  const bottom = Math.round(height * 0.9);
+function rmsVerticalStep({ width, height, data }, top = 0, bottom = height) {
   let sum = 0;
   let n = 0;
   for (let y = top; y < bottom - 1; y++) {
@@ -62,6 +17,26 @@ function verticalContrast(png) {
   }
   return Math.sqrt(sum / Math.max(1, n));
 }
+
+const column = (values) => ({
+  width: 1,
+  height: values.length,
+  data: Uint8Array.from(values.flatMap((v) => [v, v, v, 255])),
+});
+if (!(rmsVerticalStep(column([0, 0, 90, 90])) > rmsVerticalStep(column([0, 30, 60, 90])))) {
+  throw new Error('the measure has to tell one step from the same step spread over three pixels by bilinear filtering');
+}
+
+const verticalContrast = (png) => {
+  const image = decodePng(png);
+  return rmsVerticalStep(image, Math.round(image.height * 0.1), Math.round(image.height * 0.9));
+};
+
+const browser = await launch();
+const page = await browser.newPage({ viewport: { width: 900, height: 600 }, deviceScaleFactor: 2 });
+page.on('pageerror', (e) => console.log(`[error] ${e.message}`));
+await loadApp(page);
+await settled(page);
 
 let failures = 0;
 const results = [];
@@ -85,10 +60,6 @@ for (const ppl of [0.9, 1.2, 1.5, 1.8, 3.2]) {
   );
 }
 
-// The property is that the gain tracks the magnification: there is nothing to
-// fix at one texel per pixel and progressively more above it. So it has to
-// grow with the zoom through the band, and reach something worth having at the
-// top of it, where the texture is still the whole picture.
 const inUse = results.filter((r) => r.ppl <= 1.8);
 let growing = true;
 for (let i = 1; i < inUse.length; i++) {
@@ -98,7 +69,7 @@ if (!growing) {
   console.log(`FAIL  the gain does not track the magnification: ${inUse.map((r) => r.gain.toFixed(2)).join(' -> ')}`);
   failures++;
 } else {
-  console.log(`ok    the gain tracks the magnification (${inUse.map((r) => r.gain.toFixed(2)).join(' -> ')})`);
+  console.log(`ok    the gain grows with the magnification of the overview texture through the hand-over band (${inUse.map((r) => r.gain.toFixed(2)).join(' -> ')})`);
 }
 
 const top = inUse[inUse.length - 1];
@@ -121,5 +92,5 @@ if (gone && Math.abs(gone.gain - 1) > 0.05) {
 }
 
 await browser.close();
-console.log(failures === 0 ? '\nthe overview texture is sharp' : `\n${failures} check(s) failed`);
+console.log(failures === 0 ? '\nthe overview texture is sharpened, not smeared vertically' : `\n${failures} check(s) failed`);
 process.exit(failures === 0 ? 0 : 1);

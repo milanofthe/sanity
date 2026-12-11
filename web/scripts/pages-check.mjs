@@ -1,17 +1,3 @@
-// Expanded documents: every page of a PDF, as an option; see `pageGrid` and
-// `pushPages`.
-//
-//   layout    a document of many pages is a grid of them near a screen's
-//             proportion, and each page in it is as large as the one page
-//             the collapsed document shows.
-//   asking    zoomed out, no page is asked for below `PAGE_MIN_PX`; with the
-//             document filling the view, each page once and small; with a
-//             page filling half the view, that page at the pixels it covers;
-//             zoomed into one page, only the pages in view, at the size they
-//             are shown, and the texture held inside the budget.
-//
-// Against the demo's own pages, which the dump renders with the renderer the
-// app uses; see examples/dump.rs.
 import { base, canvasBox, launch, settled } from './browser.mjs';
 
 let failures = 0;
@@ -61,16 +47,11 @@ const layout = await page.evaluate(async (DOC) => {
     ...src,
     entries: src.entries.map((e) => (e.media?.kind === 'document' ? { ...e, media: { ...e.media, expanded: true } } : e)),
   });
-  // Every page asked for, recorded on its way through, and handed back at the
-  // width it was asked for, the way `pdf_page` renders one in the app: the
-  // demo carries each page at a single width. Read with the app's own parser:
-  // the key's format is the app's to change, and when it did, this saw no
-  // pages asked for at all.
   const { parseMediaKey } = await import('/src/lib/canvas/mediakey.ts');
   window.__asks = [];
   const media = app.scene.media;
   const fetch = media.fetchBytes;
-  const atWidth = async (bytes, width) => {
+  const atAskedWidthAsPdfPageRenders = async (bytes, width) => {
     const bitmap = await createImageBitmap(new Blob([bytes]));
     const canvas = new OffscreenCanvas(width, Math.round((width * bitmap.height) / bitmap.width));
     canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
@@ -81,7 +62,7 @@ const layout = await page.evaluate(async (DOC) => {
     const bytes = await fetch(key, level);
     if (page === undefined || !bytes) return bytes;
     window.__asks.push({ page, level });
-    return atWidth(bytes, level);
+    return atAskedWidthAsPdfPageRenders(bytes, level);
   };
   const n = app.layout.files.find((f) => f.path === DOC);
   return { pages: n.media.pages, w: n.w, h: n.h, page: window.__pageRect(n, app.cam.maxZoom, 0).w };
@@ -89,7 +70,7 @@ const layout = await page.evaluate(async (DOC) => {
 const panelAspect = layout.w / layout.h;
 report(
   layout.pages === 26 && panelAspect > 1 && panelAspect < 2.4,
-  `${layout.pages} slides laid out as a grid, the panel ${panelAspect.toFixed(2)} wide for 1 tall`,
+  `${layout.pages} slides laid out as a grid near a screen's proportion, the panel ${panelAspect.toFixed(2)} wide for 1 tall`,
 );
 report(
   layout.page >= collapsed.page * 0.8,
@@ -105,8 +86,6 @@ const asksAt = async (fit) => {
     if (fit === 'all') app.fit(0);
     else if (fit === 'doc') app.cam.fit(n.x, n.y, n.x + n.w, n.y + n.h, 0.02);
     else {
-      // The first slide where `pushPages` puts it, filling the view, or with
-      // as much again above and below it, so it fills half of the view.
       const r = window.__pageRect(n, app.cam.zoom, 0);
       const pad = fit === 'half' ? r.h / 2 : 0;
       app.cam.fit(r.x, r.y - pad, r.x + r.w, r.y + r.h + pad, fit === 'half' ? 0 : 0.02);
@@ -153,7 +132,8 @@ const levelAt = await page.evaluate(async () => {
 const whole = await asksAt('all');
 report(
   whole.length === 0 || whole.first.css >= PAGE_MIN_PX,
-  `the whole project in view: ${whole.length} pages asked for, a slide ${whole.first.css.toFixed(0)} px wide`,
+  `the whole project in view: ${whole.length} pages asked for, a slide ${whole.first.css.toFixed(0)} px wide, `
+    + `and none below PAGE_MIN_PX ${PAGE_MIN_PX}`,
 );
 
 const doc = await asksAt('doc');
@@ -191,9 +171,9 @@ report(
   `pictures hold ${mb(one.held)} MB against a budget of ${mb(one.budget)} MB, ${one.cpuMs.toFixed(2)} ms cpu a frame`,
 );
 
-// A picture of it, for looking at.
 await asksAt('doc');
 const box = await canvasBox(page);
+console.log('the document filling the view is in /tmp/pages-check.png');
 await page.screenshot({ path: '/tmp/pages-check.png', clip: { x: box.x, y: box.y, width: box.w, height: box.h } });
 
 await browser.close();

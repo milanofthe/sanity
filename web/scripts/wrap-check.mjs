@@ -1,32 +1,9 @@
-// Asserts that no character of source text has nowhere to go.
-//
-// Panels used to clip: a column was as wide as it was and anything past it was
-// dropped. Measured on a real repository that cut 18 percent of the lines and
-// 19 percent of the characters, and what it cut was the ends of the longest
-// lines, which is where the arguments, the conditions and the types are.
-//
-// Lines wrap now, which trades width for height, and the failure mode moves:
-// instead of a line losing its tail, a panel can come out too short for its
-// own wrapped rows. This checks both, on whatever the page is showing, since
-// the real repositories are what exposed it.
-
-import { launch, settled } from './browser.mjs';
-
-const base = process.env.SANITY_URL ?? 'http://localhost:5183';
-const src = process.env.SANITY_SRC ?? 'fixture=fixture';
+import { launch, loadApp, settled } from './browser.mjs';
 
 const browser = await launch();
 const page = await browser.newPage();
 page.on('pageerror', (e) => console.log(`[error] ${e.message}`));
-await page.goto(`${base}/?${src}`, { waitUntil: 'load' });
-await page.waitForFunction(
-  () => {
-    const t = document.querySelector('footer')?.textContent ?? '';
-    return t.length > 0 && !t.includes('indexing');
-  },
-  null,
-  { timeout: 180000 },
-);
+await loadApp(page);
 await settled(page);
 await page.waitForTimeout(1200);
 
@@ -50,8 +27,8 @@ const stats = await page.evaluate(() => {
       lines++;
       chars += width;
       if (Math.ceil(width / g.cols) > 1) wrapped++;
-      // A line whose first row is past the panel's capacity is not drawn.
-      if (f.rows[i] >= capacity) lost += width;
+      const firstRowPastCapacityIsNotDrawn = f.rows[i] >= capacity;
+      if (firstRowPastCapacityIsNotDrawn) lost += width;
     }
   }
   return { panels, lines, wrapped, chars, lost, overflowing };
@@ -73,12 +50,11 @@ if (stats.overflowing !== 0) {
   console.log('ok    every panel holds all of its rows');
 }
 if (stats.lost !== 0) {
-  console.log(`FAIL  ${lostPct}% of characters are not drawn anywhere`);
+  console.log(`FAIL  ${lostPct}% of characters are not drawn anywhere, because their line starts past its panel's rows`);
   failures++;
 } else {
   console.log('ok    no text is lost');
 }
-// A run that wrapped nothing proves nothing about wrapping.
 if (stats.wrapped === 0) {
   console.log('FAIL  nothing wrapped, so this run tested nothing');
   failures++;

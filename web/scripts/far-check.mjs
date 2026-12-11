@@ -1,35 +1,12 @@
-// The far view: the canvas drawn from tiles while moving and from a rest
-// image while still, once a project has more panels in view than are worth
-// drawing one by one; see far.ts.
-//
-// Three things have to hold, and the other checks cannot see any of them,
-// since they all run on projects too small to reach the far view:
-//
-//   at rest    the picture is the live picture. The rest image is the live
-//              frame rendered once, so anything more than rounding between
-//              the two is a bug in how it is placed or what it leaves out.
-//   moving     the tiles cover the view and sit where the panels are. They
-//              are softer than the live frame by construction, resampled
-//              twice, but a hole or an offset is far outside that.
-//   cost       a frame at rest costs next to nothing, which is the point.
 import { base, canvasShot, launch, meanDifference, pixelDiff, settled, withPageHelpers } from './browser.mjs';
 import { UPLOAD_BUDGET_MS } from '../src/lib/metrics.ts';
 
 const FILES = Number(process.env.SANITY_FAR_FILES ?? 10000);
 
-/**
- * Mean difference per channel, 0 to 255, against the live frame.
- *
- * Measured at ten thousand files, once the overview detail has streamed in:
- * 0.00 at rest, and 6.9 from tiles while moving. Before the detail kept
- * streaming at rest, the rest image was drawn from the smallest level and
- * came out 12.9 off.
- */
 const REST_LIMIT = 1.5;
 const MOVING_LIMIT = 12;
-
-/** Milliseconds a frame at rest may cost, against 5.3 drawing every panel. */
 const REST_MS = 1.0;
+const QUIET_FRAMES = 10;
 
 const browser = await launch();
 const page = await browser.newPage({ viewport: { width: 1600, height: 1000 }, deviceScaleFactor: 2 });
@@ -51,9 +28,8 @@ const clockStep = await page.evaluate(() => {
 });
 const STREAM_LATE_LIMIT_MS = UPLOAD_BUDGET_MS + 2 * clockStep;
 
-/** The same view drawn three ways: live, far at rest, far while moving. */
 const shot = async (mode) => {
-  const ms = await page.evaluate(async (mode) => {
+  const ms = await page.evaluate(async ([mode, quietFrames]) => {
     const app = window.__sanity.app;
     const s = app.scene;
     const root = app.layout.root;
@@ -61,19 +37,12 @@ const shot = async (mode) => {
     app.cam.zoom = Math.min(app.cam.vw / root.w, app.cam.vh / root.h) * 1.5;
     app.cam.x = root.w * 0.45;
     app.cam.y = root.h * 0.45;
-    // Until nothing is streaming in any more, so each way draws with the
-    // same overview detail. A fixed number of frames compared two different
-    // amounts of it and measured anything from 1.5 to 2.6.
-    // Ten quiet frames in a row: WebKit's timers are coarser, and a single
-    // quiet frame there was sometimes one between two tiles being made.
     let quiet = 0;
-    for (let i = 0; i < 1200 && quiet < 10; i++) {
+    for (let i = 0; i < 1200 && quiet < quietFrames; i++) {
       app.invalidate();
       await new Promise((q) => requestAnimationFrame(q));
       quiet = !s.residency.streamPending && !s.farView.tilesPending ? quiet + 1 : 0;
     }
-    // What a frame here costs once it is settled: the median of a few, since
-    // the last one of the settling may be the rest image being drawn again.
     const costs = [];
     for (let i = 0; i < 11; i++) {
       app.invalidate();
@@ -81,12 +50,8 @@ const shot = async (mode) => {
       costs.push(s.stats.cpuMs);
     }
     costs.sort((a, b) => a - b);
-    const cost = costs[5];
+    const medianSettledCost = costs[5];
     if (mode === 'moving') {
-      // The camera counts as moving when it differs from the last frame's.
-      // Every frame until the screenshot is made to think it did, without
-      // moving it, since the frames the screenshot waits for would otherwise
-      // be at rest again.
       const render = s.render.bind(s);
       s.render = (cam, dt) => {
         s.camWas.x = Number.NaN;
@@ -96,8 +61,8 @@ const shot = async (mode) => {
       app.invalidate();
       await new Promise((q) => requestAnimationFrame(q));
     }
-    return cost;
-  }, mode);
+    return medianSettledCost;
+  }, [mode, QUIET_FRAMES]);
   const png = await canvasShot(page);
   const far = await page.evaluate(() => {
     const s = window.__sanity.app.scene;
@@ -187,10 +152,10 @@ const report = (ok, text) => {
   console.log(`${ok ? 'ok  ' : 'FAIL'}  ${text}`);
   if (!ok) failures++;
 };
-report(rest.far && moving.far, `the view is drawn far (${FILES} files)`);
-report(restDiff <= REST_LIMIT, `at rest, ${restDiff.toFixed(2)} off the live frame`);
-report(movingDiff <= MOVING_LIMIT, `moving, from tiles, ${movingDiff.toFixed(2)} off the live frame`);
-report(rest.ms <= REST_MS, `a frame at rest costs ${rest.ms.toFixed(2)} ms, drawn live ${live.ms.toFixed(2)}`);
+report(rest.far && moving.far, `the view is drawn far (${FILES} files), which no other check reaches`);
+report(restDiff <= REST_LIMIT, `at rest, the rest image is ${restDiff.toFixed(2)} off the live frame in mean difference per channel (at most ${REST_LIMIT})`);
+report(movingDiff <= MOVING_LIMIT, `moving, the tiles are ${movingDiff.toFixed(2)} off the live frame (at most ${MOVING_LIMIT}), so they cover the view without a hole or an offset`);
+report(rest.ms <= REST_MS, `a frame at rest costs ${rest.ms.toFixed(2)} ms (at most ${REST_MS}), drawn live ${live.ms.toFixed(2)}`);
 report(
   partial.drawn && !partial.whole && full.whole && changedPixels > 0 && partialOff === 0,
   `two panels changed at rest: ${changedPixels} pixels changed, and the rest image redrawn in part`
