@@ -1,9 +1,9 @@
 import { decodePng } from './png.mjs';
 import { canvasBox, frameOnScreen, launch, openDemo, settled } from './browser.mjs';
+import { GLYPH_SUBPIXEL_PHASES } from '../src/lib/metrics.ts';
 
 const ZOOMS = [9.1, 11.7, 13.3, 15.5, 18.2, 21.9];
 const RUN_LENGTH = 40;
-const exactAtlasPhases = (page) => page.evaluate(() => [...window.__sanity.app.scene.atlas.exact.values()].at(-1).phases);
 
 const browser = await launch();
 let failures = 0;
@@ -90,8 +90,8 @@ for (const dpr of [1, 2]) {
     await page.close();
     continue;
   }
-  const phases = await exactAtlasPhases(page);
   await page.close();
+  const phases = GLYPH_SUBPIXEL_PHASES;
   const onePhaseStep = 1 / phases;
 
   const mean = sds.reduce((a, b) => a + b, 0) / sds.length;
