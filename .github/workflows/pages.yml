@@ -1,5 +1,7 @@
 name: Deploy the demo to GitHub Pages
 
+# Why the dumps are generated and rebuilt weekly: https://github.com/milanofthe/sanity/issues/76
+
 on:
   push:
     branches: [main]

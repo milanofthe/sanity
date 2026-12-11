@@ -1,6 +1,6 @@
 name: Release
 
-# scripts/release.mjs publishes the release and this workflow uploads to it, https://github.com/milanofthe/sanity/pull/46
+# The reasons behind this workflow, including the ubuntu-22.04 glibc floor: https://github.com/milanofthe/sanity/issues/76
 on:
   release:
     types: [published]
