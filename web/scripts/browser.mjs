@@ -329,6 +329,15 @@ export async function canvasShot(page) {
   return decodePng(await page.screenshot({ clip: { x: box.x, y: box.y, width: box.w, height: box.h } }));
 }
 
+export function meanDifference(a, b) {
+  let sum = 0;
+  for (let i = 0; i < a.data.length; i += 4) {
+    sum += Math.abs(a.data[i] - b.data[i]) + Math.abs(a.data[i + 1] - b.data[i + 1])
+      + Math.abs(a.data[i + 2] - b.data[i + 2]);
+  }
+  return sum / ((a.data.length / 4) * 3);
+}
+
 export function pixelDiff(A, B, threshold = 20, rect = null) {
   // `rect` in device pixels, clamped to the image. Without it a check that
   // means "this panel changed" passes on anything anywhere on screen, and a

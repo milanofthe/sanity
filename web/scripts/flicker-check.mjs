@@ -95,7 +95,7 @@ for (const ppl of [9, 2.5]) {
 }
 
 // Rounding: a drag by whole pixels from a camera on a half pixel.
-for (const ppl of [0.6, 1.5, 2.5, 4.5, 9]) {
+for (const ppl of [0.6, 1.5, 2.5, 4.5, 6, 9]) {
   const r = await page.evaluate(async (ppl) => {
     const app = window.__sanity.app;
     const s = app.scene;

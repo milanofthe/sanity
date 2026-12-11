@@ -56,7 +56,7 @@ const BLANK = /[\p{C}\p{M}\p{Z}]/u;
  * half-tone, which is the softness you see. Each step here is about 1.4, so
  * nothing is ever minified by more than that.
  */
-const SIZES = [14, 20, 28, 40, 56, 80, 112] as const;
+const SIZES = [5, 7, 10, 14, 20, 28, 40, 56, 80, 112] as const;
 
 interface Level {
   size: number;
@@ -75,6 +75,8 @@ interface Level {
    *  it. Behind the atlas after a character first seen; see `fresh`. */
   rows: number;
   drawn: number;
+  next: number;
+  batch: number;
 }
 
 export { BASELINE_RATIO, CELL_RATIO };
@@ -152,7 +154,7 @@ export class GlyphAtlas {
     return Math.ceil(this.codes.length / GRID_COLS);
   }
 
-  private build(size: number, wantPhases: number): Level {
+  private build(size: number, wantPhases: number, step = false): Level {
     const { gl } = this;
     const ctx = document.createElement('canvas').getContext('2d')!;
     ctx.font = `${size}px ${font.mono}`;
@@ -168,7 +170,10 @@ export class GlyphAtlas {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 
-    return this.fresh({ size, phases: 0, wantPhases, tex, cellW, cellH, texW: 0, texH: 0, rows: 0, drawn: 0 });
+    return this.fresh(
+      { size, phases: 0, wantPhases, tex, cellW, cellH, texW: 0, texH: 0, rows: 0, drawn: 0, next: 0, batch: 0 },
+      step,
+    );
   }
 
   /**
@@ -179,7 +184,7 @@ export class GlyphAtlas {
    * Both are rare: a row is sixteen new characters, and a character is new
    * once.
    */
-  private fresh(l: Level): Level {
+  private fresh(l: Level, step = false): Level {
     const rows = this.rows;
     if (l.rows !== rows) {
       // Each phase is a full grid of glyphs below the previous one, as many
@@ -190,23 +195,26 @@ export class GlyphAtlas {
       l.texH = l.cellH * rows * l.phases;
       l.rows = rows;
       l.drawn = 0;
+      l.next = 0;
       gl.bindTexture(gl.TEXTURE_2D, l.tex);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, l.texW, l.texH, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
     }
-    if (l.drawn < this.codes.length) this.paint(l);
+    if (l.drawn < this.codes.length) this.paint(l, step ? l.next + 1 : l.phases);
     return l;
   }
 
-  /** Rasterise the rows holding cells the level has not drawn yet, in every
-   *  phase, and upload them in place. */
-  private paint(l: Level): void {
+  /** Rasterise the rows holding cells the level has not drawn yet, in the
+   *  phases from `next` up to `until`, and upload them in place. */
+  private paint(l: Level, until: number): void {
     const { gl } = this;
+    if (l.next === 0) l.batch = this.codes.length;
     const first = Math.floor(l.drawn / GRID_COLS);
     const from = first * GRID_COLS;
     const canvas = document.createElement('canvas');
+    const blockH = (l.rows - first) * l.cellH;
     canvas.width = l.texW;
-    canvas.height = (l.rows - first) * l.cellH;
-    const ctx = canvas.getContext('2d')!;
+    canvas.height = blockH * (until - l.next);
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
     ctx.font = `${l.size}px ${font.mono}`;
     ctx.fillStyle = '#fff';
     ctx.textBaseline = 'alphabetic';
@@ -235,11 +243,10 @@ export class GlyphAtlas {
 
     gl.bindTexture(gl.TEXTURE_2D, l.tex);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-    for (let p = 0; p < l.phases; p++) {
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
+    for (let p = l.next; p < until; p++) {
       for (let i = from; i < this.codes.length; i++) {
         const cx = (i % GRID_COLS) * l.cellW;
-        const cy = (Math.floor(i / GRID_COLS) - first) * l.cellH;
+        const cy = (p - l.next) * blockH + (Math.floor(i / GRID_COLS) - first) * l.cellH;
         const x = cx + 2 + p / l.phases;
         const ch = String.fromCharCode(this.codes[i]);
         const f = fit[i - from];
@@ -256,10 +263,16 @@ export class GlyphAtlas {
         ctx.fillText(ch, 0, 0);
         ctx.restore();
       }
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, (p * l.rows + first) * l.cellH, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
     }
-    gl.generateMipmap(gl.TEXTURE_2D);
-    l.drawn = this.codes.length;
+    const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    for (let p = l.next; p < until; p++) {
+      gl.texSubImage2D(
+        gl.TEXTURE_2D, 0, 0, (p * l.rows + first) * l.cellH, l.texW, blockH,
+        gl.RGBA, gl.UNSIGNED_BYTE, pixels, (p - l.next) * blockH * l.texW * 4,
+      );
+    }
+    l.next = until < l.phases ? until : 0;
+    if (l.next === 0) l.drawn = l.batch;
   }
 
   /**
@@ -293,6 +306,22 @@ export class GlyphAtlas {
     }
     const fixed = this.levels.find((l) => l.size >= emPixels) ?? this.levels[this.levels.length - 1];
     return this.fresh(fixed);
+  }
+
+  hasExact(emPixels: number): boolean {
+    const held = this.exact.get(GlyphAtlas.exactSize(emPixels));
+    return held !== undefined && held.drawn >= this.codes.length;
+  }
+
+  stepExact(emPixels: number): void {
+    const want = GlyphAtlas.exactSize(emPixels);
+    const held = this.exact.get(want);
+    if (held) {
+      this.fresh(held, true);
+      return;
+    }
+    this.exact.set(want, this.build(want, SUBPIXEL_PHASES, true));
+    this.trim();
   }
 
   /**
@@ -336,7 +365,7 @@ export class GlyphAtlas {
 
   bytes(): number {
     let sum = 0;
-    for (const l of [...this.levels, ...this.exact.values(), ...this.labels.values()]) sum += textureBytes(l.texW, l.texH);
+    for (const l of [...this.levels, ...this.exact.values(), ...this.labels.values()]) sum += textureBytes(l.texW, l.texH, false);
     return sum;
   }
 

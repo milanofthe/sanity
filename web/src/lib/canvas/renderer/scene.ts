@@ -1781,7 +1781,10 @@ export class Scene {
       ticking = true;
       if (clock.now() - this.movedAt >= REST_QUIET_MS) redraw = true;
     }
-    if (this.animating || this.streamPending || this.tilesPending || this.arrived.length > 0 || this.media?.fading()) {
+    if (
+      this.animating || this.streamPending || this.tilesPending || this.glyphsPending || this.arrived.length > 0
+      || this.media?.fading()
+    ) {
       ticking = true;
       redraw = true;
     }
@@ -1792,6 +1795,7 @@ export class Scene {
   render(cam: Camera, dt: number): void {
     this.uploadArrived();
     const t0 = performance.now();
+    this.glyphsPending = false;
     // The clock eviction order is measured in, and the device ratio the
     // picture resolution is asked for in; both are per frame. Whether the
     // camera moved into this frame goes with it: picture decoding waits for
@@ -2208,11 +2212,14 @@ export class Scene {
    */
   private inkEm = 0;
   private inkBaseline = 0;
+  private inkExact = false;
+  private glyphsPending = false;
 
   private measureInk(zoom: number, dpr: number): void {
     const nominal = metrics.charWidth / this.atlas.advanceRatio;
     const scalePx = zoom * dpr;
-    if (this.cameraStill && this.exactGlyphAtlas && GlyphAtlas.oneToOne(nominal * scalePx)) {
+    this.inkExact = this.cameraStill && this.exactGlyphAtlas && this.atlas.hasExact(nominal * scalePx);
+    if (this.inkExact && GlyphAtlas.oneToOne(nominal * scalePx)) {
       const size = GlyphAtlas.exactSize(nominal * scalePx);
       this.inkEm = size / scalePx;
       this.inkBaseline = GlyphAtlas.baselineAt(size) / scalePx;
@@ -3574,7 +3581,11 @@ export class Scene {
     // While the camera is moving, one of the fixed levels: rasterising a new
     // atlas per zoom step would be a canvas of glyphs every frame. Once it
     // is still, the exact size, which is what makes the text sharp.
-    const exact = this.cameraStill && this.exactGlyphAtlas;
+    if (this.cameraStill && this.exactGlyphAtlas && !this.inkExact) {
+      this.atlas.stepExact(em * dpr);
+      this.glyphsPending = true;
+    }
+    const exact = this.inkExact;
     const level = this.atlas.pick(em * dpr, exact);
 
     // The cell in device pixels, and the world-space em that stands for it:

@@ -12,11 +12,13 @@
 // zoom levels drew every glyph resampled: over twenty zooms at dpr 1 the worst
 // of them had 30.7 percent of its edge pixels mid-ramp.
 import { decodePng } from './png.mjs';
-import { base, canvasBox, frameOnScreen, launch, settled } from './browser.mjs';
+import { base, canvasBox, frameOnScreen, launch, meanDifference, settled } from './browser.mjs';
 
 /** Zoom levels, in pixels per line. From where text takes over to well into
  *  reading size, in steps that land on fractional character widths. */
 const ZOOMS = Array.from({ length: 12 }, (_, i) => 8 + i * 1.9);
+
+const SMALL_ZOOMS = [4, 5, 6, 7];
 
 /**
  * Largest share of edge pixels that may sit mid-ramp at any one zoom.
@@ -103,16 +105,21 @@ for (const dpr of [1, 2]) {
     });
     await frameOnScreen(page);
     const box = await canvasBox(page);
-    return softness(decodePng(await page.screenshot({
+    return decodePng(await page.screenshot({
       clip: { x: box.x + box.w / 2 - 200, y: box.y + box.h / 2 - 120, width: 400, height: 240 },
-    })));
+    }));
   };
 
   const exact = [];
   const scaled = [];
-  for (const ppl of ZOOMS) {
-    exact.push(await sample(ppl, true));
-    scaled.push(await sample(ppl, false));
+  const offExact = new Map();
+  for (const ppl of dpr === 1 ? [...SMALL_ZOOMS, ...ZOOMS] : ZOOMS) {
+    const e = await sample(ppl, true);
+    const s = await sample(ppl, false);
+    offExact.set(ppl, meanDifference(e, s));
+    if (!ZOOMS.includes(ppl)) continue;
+    exact.push(softness(e));
+    scaled.push(softness(s));
   }
   await page.evaluate(() => { window.__sanity.app.scene.exactGlyphAtlas = true; });
   await page.close();
@@ -132,6 +139,17 @@ for (const dpr of [1, 2]) {
   // What the exact atlas is for. Averaged rather than per zoom: at the largest
   // sizes the two are within a percent of each other, because a glyph 46
   // pixels tall has enough pixels that scaling it costs little.
+  const small = SMALL_ZOOMS.filter((z) => offExact.has(z)).map((z) => offExact.get(z));
+  const large = ZOOMS.map((z) => offExact.get(z));
+  console.log(
+    `dpr ${dpr}  fixed level against the exact atlas, mean difference per pixel: ` +
+      `${SMALL_ZOOMS.filter((z) => offExact.has(z)).map((z) => `${offExact.get(z).toFixed(2)} at ${z}`).join(', ')}` +
+      `${small.length ? ' px/line, ' : ''}at most ${Math.max(...large).toFixed(2)} from ${ZOOMS[0]} px/line up`,
+  );
+  if (small.length && Math.max(...small) > Math.max(...large)) {
+    console.log(`FAIL  dpr ${dpr}: text below ${ZOOMS[0]} px/line is further from the exact atlas while moving than above it`);
+    failures++;
+  }
   if (mean(exact) > mean(scaled)) {
     console.log(`FAIL  dpr ${dpr}: the exact atlas is not sharper on average than the scaled one`);
     failures++;
