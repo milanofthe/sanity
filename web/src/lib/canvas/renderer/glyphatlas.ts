@@ -7,9 +7,9 @@
 // single texture and is the obvious later upgrade; the interface here already
 // hides which of the two is in use.
 
-import { font } from '$lib/metrics';
-import { BASELINE_RATIO, CELL_RATIO, MAX_SIZE, baselineAt, exactSize, oneToOne } from './glyphsize';
-import { textureBytes } from './gl';
+import { font } from '../../metrics.ts';
+import { BASELINE_RATIO, CELL_RATIO, MAX_SIZE, baselineAt, exactSize, oneToOne } from './glyphsize.ts';
+import { textureBytes } from './gl.ts';
 
 /** Printable ASCII, which every atlas holds from the start and always in the
  *  same cells: essentially all of what code looks like at a glance. */
@@ -95,6 +95,7 @@ export { BASELINE_RATIO, CELL_RATIO };
 const SUBPIXEL_PHASES = 4;
 
 export class GlyphAtlas {
+  private gl: WebGL2RenderingContext;
   private levels: Level[] = [];
   /** Glyph advance divided by em size, for the rasterised font. */
   advanceRatio = 0.6;
@@ -117,7 +118,8 @@ export class GlyphAtlas {
    *  size fits in a texture. */
   private maxRows: number;
 
-  constructor(private gl: WebGL2RenderingContext) {
+  constructor(gl: WebGL2RenderingContext) {
+    this.gl = gl;
     this.room = Math.min(TEX_ROOM, gl.getParameter(gl.MAX_TEXTURE_SIZE) as number);
     this.maxRows = Math.floor(this.room / Math.ceil(MAX_SIZE * CELL_RATIO));
     for (let c = ASCII_FIRST; c <= ASCII_LAST; c++) this.cellOf[c] = this.codes.push(c) - 1;

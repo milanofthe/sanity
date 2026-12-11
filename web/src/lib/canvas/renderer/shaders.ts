@@ -1,21 +1,13 @@
-// All GLSL lives here. Every pass is an instanced unit quad; the differences
-// are in what the instance attributes mean.
-
 const HEAD = `#version 300 es
 precision highp float;
 `;
 
-/** World to device pixels for the passes that round to the pixel grid; see
- *  `Camera.writePixels` for why the camera's whole pixels are kept apart and
- *  added only after rounding. */
 const PIXELS = `
 uniform vec2 uPxScale;
 uniform vec4 uPxOrigin;  // whole pixels in xy, the rest in zw
 vec2 pxRest(vec2 world) { return world * uPxScale + uPxOrigin.zw; }
 `;
 
-/** Filled rectangles with a pixel-width border: directory boxes, panel
- *  backgrounds, change gutters, heat glows. */
 export const rectVS = `${HEAD}
 in vec2 aCorner;
 in vec4 aRect;    // world x, y, w, h
@@ -72,14 +64,6 @@ void main() {
   oColor = vec4(mix(vFill.rgb, vBorder.rgb, onBorder), mix(vFill.a, 1.0, onBorder));
 }`;
 
-/**
- * A picture: one quad, one texture, one draw call.
- *
- * Not instanced, unlike everything else here, because every picture has its
- * own texture of its own size. A canvas shows a few dozen at most, and a draw
- * call each is nothing next to a texture array that would have to be sized for
- * the largest of them.
- */
 export const imageVS = `${HEAD}
 in vec2 aCorner;
 uniform mat3 uView;
@@ -121,7 +105,6 @@ void main() {
   oColor = t.a > 0.0 ? vec4(t.rgb / t.a, t.a * uFade) : vec4(0.0);
 }`;
 
-/** A file's overview texture, one quad per code column. */
 export const overviewVS = `${HEAD}
 in vec2 aCorner;
 in vec4 aRect;
@@ -212,7 +195,6 @@ void main() {
   oColor = vec4(rgb, t.a * vFade);
 }`;
 
-/** One quad per token span. */
 export const spanVS = `${HEAD}
 in vec2 aCorner;
 in vec4 aRect;
@@ -231,7 +213,6 @@ in vec4 vColor;
 out vec4 oColor;
 void main() { oColor = vColor; }`;
 
-/** One quad per glyph. */
 export const glyphVS = `${HEAD}
 in vec2 aCorner;
 in vec4 aPosGlyph;  // world x, y, glyph index, token kind
@@ -298,21 +279,7 @@ void main() {
   oColor = vec4(vColor.rgb, a * vColor.a);
 }`;
 
-/**
- * A picture resampled to an exact size: one triangle over the target, and per
- * target pixel the average of the source texels it covers.
- *
- * An area average rather than bilinear or the browser's own resize. Bilinear
- * reads four texels per pixel however many the pixel covers, so a thin line in
- * a diagram either lands on a sample or vanishes, and that is the grain. The
- * browser's resize depends on the engine: measured against a Lanczos
- * reference, the one in WebKit, which the desktop app draws with, came out
- * twice as far off as Chromium's and with more edge energy than the reference
- * itself, which is aliasing.
- *
- * Source and result are premultiplied, so a clear pixel adds nothing to the
- * average whatever colour the exporter left in it; see mediatex.ts.
- */
+// Why an area average: https://github.com/milanofthe/sanity/issues/85
 export const resampleVS = `${HEAD}
 void main() {
   // Three vertices covering the target, from the vertex index alone.

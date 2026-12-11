@@ -11,8 +11,6 @@ import { BASELINE_RATIO, GlyphAtlas } from './glyphatlas';
 import { InstanceBuffer, type GL } from './gl';
 import { GLYPH_STRIDE, RECT_STRIDE, writeRect, type Passes } from './passes';
 
-/** Slots of the label inks, in place of the token kinds the glyph pass
- *  normally colours by; see `writeLabelInk`. */
 const LabelInk = {
   Text: 0,
   Faint: 1,
@@ -36,16 +34,11 @@ export class LabelLayer {
   private passes: Passes;
   private atlas: GlyphAtlas;
 
-  /** The directory labels, drawn over everything in screen space; see
-   *  `drawLabels`. One glyph buffer per size, since each size is its own
-   *  atlas and its own draw. */
   private labelRects: InstanceBuffer;
-  private labelGlyphs = new Map<number, InstanceBuffer>();
+  private glyphsBySize = new Map<number, InstanceBuffer>();
 
-  /** Ink per label slot: see `writeLabelInk`. */
   private labelInk = new Float32Array(16 * 3);
 
-  /** What the last frame placed, for what a click lands on. */
   placement: Placement = { labels: [], crumb: null };
   private screenDirs: ScreenDir[] = [];
 
@@ -56,14 +49,7 @@ export class LabelLayer {
     this.labelRects = new InstanceBuffer(gl, RECT_STRIDE, 256);
   }
 
-  /**
-   * The directory names and the breadcrumb, over whatever the frame drew.
-   *
-   * In screen space and on every frame, live or far: their size does not
-   * follow the zoom, so baked into a tile or the rest image they would scale
-   * with it. A few dozen plates and a few hundred glyphs, next to a frame of
-   * thousands of panels.
-   */
+  // Why in screen space on every frame: https://github.com/milanofthe/sanity/issues/85
   draw(cam: Camera, pal: Palette, ld: LabelledDirs): void {
     const zoom = cam.zoom;
     const hw = cam.vw / 2;
@@ -84,9 +70,8 @@ export class LabelLayer {
         w: r.w * zoom, h: r.h * zoom,
       });
     }
-    // Outer before inner, and among equals the larger first: that is the
-    // order labels win collisions in.
-    list.sort((a, b) => a.depth - b.depth || b.w * b.h - a.w * a.h);
+    const outerThenLarger = (a: ScreenDir, b: ScreenDir) => a.depth - b.depth || b.w * b.h - a.w * a.h;
+    list.sort(outerThenLarger);
     const p = placeLabels(list, {
       vw: cam.vw, vh: cam.vh, advance: this.atlas.advanceRatio,
       dpr: cam.dpr,
@@ -94,11 +79,10 @@ export class LabelLayer {
     this.placement = p;
 
     this.labelRects.reset();
-    for (const b of this.labelGlyphs.values()) b.reset();
+    for (const b of this.glyphsBySize.values()) b.reset();
     const dpr = cam.dpr;
     if (p.crumb) {
       const c = p.crumb;
-      // A tab like the labels, in the frame colour of the trunk.
       writeRect(this.labelRects, IDENTITY, pal.surface.bg, c.plate.x, c.plate.y, c.plate.w, c.plate.h, pal.surface.borderStrong, 1, 0, 0);
       for (const sep of c.seps) this.pushLabelText(sep.text, sep.x, c.plate, c.size, dpr, LabelInk.Faint, 1);
       for (const k of c.crumbs) this.pushLabelText(k.text, k.box.x, c.plate, c.size, dpr, LabelInk.Text, 1);
@@ -108,7 +92,6 @@ export class LabelLayer {
       if (i === undefined) continue;
       const { edge } = dirColours(pal, ld.branch.get(dirs[i].path) ?? -1, dirs[i].depth);
       const alpha = l.alpha * (ld.matched && !ld.matchedDirs.has(l.path) ? ld.dim : 1);
-      // The frame's own colour, so the tab and the frame are one shape.
       writeRect(this.labelRects, IDENTITY, pal.surface.bg, l.plate.x, l.plate.y, l.plate.w, l.plate.h, edge, alpha, 0, 0);
       this.pushLabelText(l.text, l.plate.x + PLATE_PAD * l.size, l.plate, l.size, dpr, LabelInk.Text, alpha);
     }
@@ -116,11 +99,9 @@ export class LabelLayer {
     this.passes.toScreen(this.passes.screen(cam));
     this.passes.drawRects(this.labelRects);
     this.writeLabelInk(pal);
-    for (const [size, b] of this.labelGlyphs) if (b.count > 0) this.drawLabelGlyphs(size, b, dpr);
+    for (const [size, b] of this.glyphsBySize) if (b.count > 0) this.drawLabelGlyphs(size, b, dpr);
   }
 
-  /** A line of label text in a plate, centred on what is visible of it, cap
-   *  height to descender, the way the panel headers are. */
   private pushLabelText(
     str: string, x: number, plate: { y: number; h: number }, size: number, dpr: number,
     ink: number, alpha: number,
@@ -132,10 +113,10 @@ export class LabelLayer {
     const cap = baseline - em * this.atlas.capRatio;
     const tail = baseline + em * this.atlas.descenderRatio;
     const top = plate.y + (plate.h - (tail - cap)) / 2 - cap;
-    let b = this.labelGlyphs.get(size);
+    let b = this.glyphsBySize.get(size);
     if (!b) {
       b = new InstanceBuffer(this.gl, GLYPH_STRIDE, 512);
-      this.labelGlyphs.set(size, b);
+      this.glyphsBySize.set(size, b);
     }
     const advance = this.atlas.advanceRatio * size;
     for (let i = 0; i < str.length; i++) {
@@ -152,7 +133,6 @@ export class LabelLayer {
     }
   }
 
-  /** One size of label text, from an atlas of its own drawn 1:1. */
   private drawLabelGlyphs(size: number, b: InstanceBuffer, dpr: number): void {
     const px = size * dpr;
     const level = this.atlas.label(px);
@@ -160,14 +140,6 @@ export class LabelLayer {
     this.passes.drawGlyphRun(level, this.labelInk, one ? size : level.size / dpr, one, b);
   }
 
-  /**
-   * The label inks: text on a tab, and the same halfway into the tab for the
-   * breadcrumb's separators.
-   *
-   * Whichever of the theme's ink and its ground stands further from the
-   * frame colour in luminance. A frame's hue is rotated at the border's own
-   * luminance, see `mixToward`, so one choice holds for every branch.
-   */
   private writeLabelInk(pal: Palette): void {
     const s = pal.surface;
     const set = (slot: number, c: number) => {
@@ -186,14 +158,12 @@ export class LabelLayer {
     set(LabelInk.Faint, lerp(text, s.borderStrong, 0.45));
   }
 
-  /** What a click at a screen position lands on: a directory's label or a
-   *  crumb, as the directory's path. */
   labelAt(sx: number, sy: number): string | null {
     return labelAt(this.placement, sx, sy);
   }
 
   dispose(): void {
     this.labelRects.dispose();
-    for (const b of this.labelGlyphs.values()) b.dispose();
+    for (const b of this.glyphsBySize.values()) b.dispose();
   }
 }

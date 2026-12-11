@@ -1,15 +1,15 @@
-import { Camera } from '$lib/canvas/camera';
-import type { Transform } from '$lib/canvas/anim';
-import { lerp } from '$lib/canvas/colour';
-import type { OverviewTextures } from './codetex';
-import type { AtlasLevel } from './glyphatlas';
-import { GlyphAtlas } from './glyphatlas';
+import { Camera } from '../camera.ts';
+import type { Transform } from '../anim.ts';
+import { lerp } from '../colour.ts';
+import type { OverviewTextures } from './codetex.ts';
+import type { AtlasLevel } from './glyphatlas.ts';
+import { GlyphAtlas } from './glyphatlas.ts';
 import {
   createProgram, instanceAttribs, quadAttrib, uniforms, unitQuad, type GL, type InstanceBuffer,
-} from './gl';
+} from './gl.ts';
 import {
   glyphFS, glyphVS, overviewFS, overviewVS, rectFS, rectVS, spanFS, spanVS, imageVS, imageFS,
-} from './shaders';
+} from './shaders.ts';
 
 export const RECT_STRIDE = 12;
 export const OVERVIEW_STRIDE = 11;
@@ -18,9 +18,7 @@ export const GLYPH_STRIDE = 6;
 
 export interface ImageDraw {
   tex: WebGLTexture; x: number; y: number; w: number; h: number; fade: number;
-  /** Texture it is fading from, and how far in it is. */
   prev: WebGLTexture | null; mix: number;
-  /** Drawn 1:1 at the texture's own size; see `imageVS`. */
   exact: boolean; tw: number; th: number;
 }
 
@@ -28,10 +26,7 @@ export function writeRect(
   b: InstanceBuffer, tf: Transform, bg: number, x: number, y: number, w: number, h: number,
   fill: number, fillA: number, border: number, borderPx: number,
 ): void {
-  // Something faded all the way out is not drawn at all. Its border would
-  // otherwise be drawn in the canvas colour below, which is not what is
-  // behind a panel inside a directory: every panel waiting to arrive showed
-  // as a dark outline on its directory's fill.
+  // Why a rect faded out is skipped, and its border blended: https://github.com/milanofthe/sanity/issues/85
   if (tf.alpha < 1 / 255) return;
   const o = b.alloc();
   const d = b.data;
@@ -39,21 +34,11 @@ export function writeRect(
   d[o + 1] = y * tf.scale + tf.by;
   d[o + 2] = w * tf.scale;
   d[o + 3] = h * tf.scale;
-  // Unpacked in place. `rgb` returns a tuple, and two of those per
-  // rectangle is several thousand arrays a frame for the collector.
   d[o + 4] = ((fill >> 16) & 0xff) / 255;
   d[o + 5] = ((fill >> 8) & 0xff) / 255;
   d[o + 6] = (fill & 0xff) / 255;
   d[o + 7] = fillA * tf.alpha;
-  // A border has no alpha of its own in the instance data, so a transform
-  // that fades something out has to fade the border by blending it into the
-  // background instead. Without this a dimmed panel kept its bright outline,
-  // and a search that dimmed nine hundred panels still showed nine hundred
-  // frames at full strength: the grid, not the matches, was what you saw.
   const edge = tf.alpha < 1 ? lerp(border, bg, 1 - tf.alpha) : border;
-  // The border width is in device pixels, so it is the one thing that must
-  // not scale: a hairline is a hairline at every zoom, and that is what
-  // keeps it from shimmering.
   d[o + 8] = ((edge >> 16) & 0xff) / 255;
   d[o + 9] = ((edge >> 8) & 0xff) / 255;
   d[o + 10] = (edge & 0xff) / 255;
@@ -76,11 +61,8 @@ export class Passes {
   private uGlyph: Record<string, WebGLUniformLocation | null>;
   private view = new Float32Array(9);
 
-  /** The same camera for the passes that round to the pixel grid; see
-   *  `Camera.writePixels`. */
   readonly pixels = new Float32Array(6);
 
-  /** Size of the target being drawn into, in device pixels. */
   viewW = 1;
   viewH = 1;
 
@@ -216,15 +198,13 @@ export class Passes {
     }
   }
 
-  /** One draw call per picture; see shaders.ts for why it is not instanced. */
+  // Why one draw call per picture: https://github.com/milanofthe/sanity/issues/85
   drawImages(draws: ImageDraw[]): void {
     const { gl } = this;
     if (draws.length === 0) return;
     this.useImage(0);
     for (const d of draws) {
       gl.uniform4f(this.uImage.uRect, d.x, d.y, d.w, d.h);
-      // What it is fading from, underneath and scaled to the rect, then the
-      // new texture over it at the fade's strength.
       if (d.prev && d.mix < 1) {
         gl.bindTexture(gl.TEXTURE_2D, d.prev);
         gl.uniform1f(this.uImage.uExact, 0);
@@ -234,8 +214,6 @@ export class Passes {
       gl.bindTexture(gl.TEXTURE_2D, d.tex);
       gl.uniform1f(this.uImage.uExact, d.exact ? 1 : 0);
       gl.uniform2f(this.uImage.uTexPx, d.tw, d.th);
-      // A picture appearing for the first time fades in over its
-      // placeholder the same way, with nothing underneath to fade from.
       gl.uniform1f(this.uImage.uFade, d.fade * d.mix);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
@@ -271,8 +249,6 @@ export class Passes {
     gl.uniform1f(this.uGlyph.uEmWorld, emWorld);
     gl.uniform1f(this.uGlyph.uGridCols, GlyphAtlas.gridCols);
     gl.uniform1f(this.uGlyph.uGridRows, level.rows);
-    // Only a glyph drawn 1:1 lands where a phase can be chosen for it; a
-    // scaled one is resampled anyway and takes the first grid.
     gl.uniform1f(this.uGlyph.uPhases, oneToOne ? level.phases : 1);
     gl.uniform2f(this.uGlyph.uViewport, this.viewW, this.viewH);
     gl.activeTexture(gl.TEXTURE0);
