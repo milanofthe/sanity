@@ -65,7 +65,7 @@ const pagesAsked = (screen: { w: number; h: number }) => {
     },
     () => {},
     undefined,
-    { resample: () => ({}) as WebGLTexture },
+    { resample: () => ({}) as WebGLTexture, dispose: () => {} },
   );
   return { media, asked };
 };

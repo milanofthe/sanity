@@ -177,6 +177,7 @@ export interface Drawable {
  *  unit tests cannot load. */
 export interface Resampling {
   resample(src: WebGLTexture, sw: number, sh: number, dw: number, dh: number): WebGLTexture;
+  dispose(): void;
 }
 
 /**
@@ -647,6 +648,10 @@ export class MediaTextures {
       this.failed.add(path);
       return;
     }
+    if (this.disposed) {
+      bitmap.close();
+      return;
+    }
     const took = performance.now() - started;
     this.decodeMs += took;
     this.decodeEma = this.decodeEma * 0.7 + took * 0.3;
@@ -823,6 +828,7 @@ export class MediaTextures {
     this.decodeMs += took;
     this.decodeEma = this.decodeEma * 0.7 + took * 0.3;
     this.worstDecode = Math.max(this.worstDecode, took);
+    if (this.disposed) return null;
     if (!px) this.failed.add(path);
     return px;
   }
@@ -940,7 +946,12 @@ export class MediaTextures {
     }
   }
 
+  private disposed = false;
+
   dispose(): void {
+    this.disposed = true;
+    this.decoder.dispose();
+    this.resampler?.dispose();
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null;
     this.queued.clear();

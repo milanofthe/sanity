@@ -363,6 +363,13 @@ export class GlyphAtlas {
     return sum;
   }
 
+  dispose(): void {
+    for (const l of [...this.levels, ...this.exact.values(), ...this.labels.values()]) this.gl.deleteTexture(l.tex);
+    this.levels = [];
+    this.exact.clear();
+    this.labels.clear();
+  }
+
   static readonly exactSize = exactSize;
   static readonly oneToOne = oneToOne;
   static readonly baselineAt = baselineAt;

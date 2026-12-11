@@ -67,4 +67,11 @@ export class Resampler {
     gl.generateMipmap(gl.TEXTURE_2D);
     return out;
   }
+
+  dispose(): void {
+    const { gl } = this;
+    gl.deleteProgram(this.prog);
+    gl.deleteFramebuffer(this.fbo);
+    gl.deleteVertexArray(this.vao);
+  }
 }

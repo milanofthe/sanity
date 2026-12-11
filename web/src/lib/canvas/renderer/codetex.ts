@@ -344,6 +344,13 @@ export class OverviewTextures {
     );
   }
 
+  dispose(): void {
+    for (const cls of this.classes) {
+      for (const c of cls.chunks) if (c) this.gl.deleteTexture(c.tex);
+      cls.chunks = [];
+    }
+  }
+
   texture(classIdx: number, chunkIdx: number): WebGLTexture {
     return this.classes[classIdx].chunks[chunkIdx]!.tex;
   }

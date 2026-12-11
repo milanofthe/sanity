@@ -346,6 +346,7 @@ export class CanvasApp {
     this.invalidate();
     this.lastSource = source;
     if (!reuse) {
+      this.scene?.dispose();
       this.scene = null;
       this.handled = false;
     }
@@ -1560,5 +1561,6 @@ export class CanvasApp {
   destroy(): void {
     cancelAnimationFrame(this.raf);
     this.observer.disconnect();
+    this.scene?.dispose();
   }
 }
