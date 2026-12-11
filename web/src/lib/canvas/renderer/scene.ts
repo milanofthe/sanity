@@ -12,7 +12,7 @@
 import { Camera } from '$lib/canvas/camera';
 import { mediaKey } from '$lib/canvas/mediakey';
 import { clock } from '$lib/canvas/clock';
-import { BASE_LEVEL, metrics, overview, timing, UPLOAD_BUDGET_MS } from '$lib/metrics';
+import { BASE_LEVEL, FAR_ENTER, metrics, overview, timing, UPLOAD_BUDGET_MS } from '$lib/metrics';
 import {
   applyTo, fadeOut, finished, IDENTITY, same, settleIn, slideFrom, transformFor,
   type PanelAnim, type Transform,
@@ -37,7 +37,7 @@ import type { Slot } from './codetex';
 import { MediaTextures } from './mediatex';
 import { isVector } from './imagedecode';
 import { SpatialGrid } from '$lib/canvas/spatial';
-import { FAR_ENTER, FarView, LIVE, type ViewOpts, type WorldBox, EVERYWHERE } from './far';
+import { FarView, LIVE, type ViewOpts, type WorldBox, EVERYWHERE } from './far';
 import { Residency, type PendingWrite } from './residency';
 import { LabelLayer } from './labels';
 import {

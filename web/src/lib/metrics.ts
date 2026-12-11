@@ -320,3 +320,26 @@ export const FIXED_GLYPH_SIZES = [5, 7, 10, 14, 20, 28, 40, 56, 80, 112] as cons
  * is even to a quarter of a pixel.
  */
 export const GLYPH_SUBPIXEL_PHASES = 4;
+
+/**
+ * Panels in view past which the canvas is drawn from tiles, and below which it
+ * is drawn live again.
+ *
+ * Measured with the whole project in view, a live frame of 1,300 panels took
+ * 0.9 ms, 10,000 took 5.3 ms and 30,000 took 16 ms. Below a few thousand the
+ * live view is cheap and exactly current, and above it the tiles pay. Two
+ * numbers, so that a view hovering around one of them does not switch on
+ * every frame.
+ */
+export const FAR_ENTER = 4000;
+export const FAR_LEAVE = 3000;
+
+/**
+ * Shortest time in milliseconds between two renders of the rest image for
+ * changes inside it, as opposed to the view moving.
+ *
+ * While a large project loads, every frame adds panels to the rest image, and
+ * rendering it again for each of them was a full live frame, 55 ms at 100,000
+ * files, on every frame for four minutes.
+ */
+export const REST_MIN_MS = 250;
