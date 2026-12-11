@@ -266,18 +266,6 @@ export class OverviewTextures {
     chunk.live--;
   }
 
-  /** Whether a file of this many rows still fits the slot it has, so a
-   *  relayout can keep the layer instead of taking another. */
-  fitsSlot(slot: Slot, lineCount: number): boolean {
-    return slot.classIdx === slot.level * HEIGHT_CLASSES.length + this.heightFor(lineCount);
-  }
-
-  /** Texel rows a file of this many rows covers in the slot's class. */
-  rowsFor(slot: Slot, lineCount: number): number {
-    const cls = this.classes[slot.classIdx];
-    return Math.min(cls.baseRows, Math.max(1, lineCount));
-  }
-
   /** Bytes a layer for a file of this many rows would take at `level`. */
   bytesFor(lineCount: number, level: number): number {
     return this.bytesPerLayer(this.classes[level * HEIGHT_CLASSES.length + this.heightFor(lineCount)]);
