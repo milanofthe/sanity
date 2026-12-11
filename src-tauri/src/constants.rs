@@ -31,10 +31,6 @@ pub const SAMPLE_COLS: usize = 64;
 /// thousand files in about a second.
 pub const CORES_PER_SCAN_READER: usize = 4;
 
-/// Percentile of the non-blank line widths that a panel is sized for. The maximum is set by a
-/// single long line, and a panel sized to it is mostly empty.
-pub const PANEL_WIDTH_PERCENTILE: f64 = 0.9;
-
 /// Period of the thread that compares the wall clock with the monotonic clock to notice that the
 /// machine slept.
 pub const WAKE_CHECK_PERIOD: std::time::Duration = std::time::Duration::from_secs(30);

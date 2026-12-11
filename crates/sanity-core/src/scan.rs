@@ -285,6 +285,16 @@ pub fn data_from_bytes(rel: &str, bytes: &[u8], byte_len: u64, mtime: u128) -> (
     (data, scanned)
 }
 
+pub fn width_percentile(line_cols: &[u16], p: f64) -> u32 {
+    let mut v: Vec<u16> = line_cols.iter().copied().filter(|&c| c > 0).collect();
+    if v.is_empty() {
+        return 1;
+    }
+    v.sort_unstable();
+    let idx = (((v.len() - 1) as f64) * p).floor() as usize;
+    v[idx].max(1) as u32
+}
+
 pub fn mtime_of(path: &Path) -> u128 {
     std::fs::metadata(path)
         .and_then(|m| m.modified())
@@ -526,6 +536,21 @@ pub fn ignored_paths(root: &Path, paths: &[String]) -> HashSet<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const WIDTHS_OF_THE_TYPESCRIPT_TEST: &[(&[u16], f64, u32)] = &[
+        (&[0, 0, 20, 22, 24, 21, 23, 20, 22, 300], 0.9, 24),
+        (&[5, 1, 3, 2, 4, 0, 7, 6, 9, 8, 10], 0.9, 9),
+        (&[3, 1, 2], 0.5, 2),
+        (&[], 0.9, 1),
+        (&[0, 0], 0.9, 1),
+    ];
+
+    #[test]
+    fn width_percentile_agrees_with_width_percentile_in_synth_ts() {
+        for &(cols, p, expected) in WIDTHS_OF_THE_TYPESCRIPT_TEST {
+            assert_eq!(width_percentile(cols, p), expected, "{cols:?} at {p}");
+        }
+    }
 
     #[test]
     fn an_estimate_is_exact_for_a_small_file_and_close_for_a_large_one() {

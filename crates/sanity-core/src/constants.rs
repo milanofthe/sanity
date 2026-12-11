@@ -1,3 +1,7 @@
+/// Percentile of the non-blank line widths that a panel is sized for. The maximum is set by a
+/// single long line, and a panel sized to it is mostly empty.
+pub const PANEL_WIDTH_PERCENTILE: f64 = 0.9;
+
 /// Longest edge of a thumbnail, in pixels.
 ///
 /// 128 covers every panel up to about a sixth of the window, and it is four times the area of

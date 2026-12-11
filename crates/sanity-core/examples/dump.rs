@@ -8,8 +8,9 @@ const MAX_DEMO_PAGES: usize = 40;
 
 use std::collections::HashMap;
 
+use sanity_core::constants::PANEL_WIDTH_PERCENTILE;
 use sanity_core::lang::extension_of;
-use sanity_core::scan;
+use sanity_core::scan::{self, width_percentile};
 use sanity_core::wire::{encode, pack_payloads, FileData, FLAG_BINARY};
 
 fn main() {
@@ -54,7 +55,7 @@ fn main() {
             None => extension_files_lines_lang.push((ext, 1, info.line_count, data.lang_id)),
         }
 
-        let cols = percentile(&data.line_cols, 0.9);
+        let cols = width_percentile(&data.line_cols, PANEL_WIDTH_PERCENTILE);
         let media = match info.media {
             Some(sanity_core::media::Media::Image { w, h }) => {
                 format!(r#","media":{{"kind":"image","w":{w},"h":{h},"pages":0}}"#)
@@ -160,15 +161,6 @@ fn main() {
 fn pack(payloads: &[(String, Vec<u8>)]) -> Vec<u8> {
     let parts: Vec<(&str, &[u8])> = payloads.iter().map(|(p, b)| (p.as_str(), b.as_slice())).collect();
     pack_payloads(&parts).expect("a path and a length serialise as JSON")
-}
-
-fn percentile(cols: &[u16], p: f64) -> u32 {
-    let mut v: Vec<u16> = cols.iter().copied().filter(|&c| c > 0).collect();
-    if v.is_empty() {
-        return 1;
-    }
-    v.sort_unstable();
-    v[(((v.len() - 1) as f64) * p).floor() as usize].max(1) as u32
 }
 
 fn json_string(s: &str) -> String {
