@@ -7,9 +7,10 @@
 import { Camera } from '$lib/canvas/camera';
 import { advanceClock, clock, holdClock, releaseClock } from '$lib/canvas/clock';
 import {
-  computeLayout, layoutStats, passesUsed, statsOf,
+  computeLayout, layoutStats,
   type DirNode, type FileEntry, type FileNode, type Layout, type LayoutStats,
 } from '$lib/canvas/layout/tree';
+import { LayoutClient, type Placed } from '$lib/canvas/layout/client';
 import { branchHues, type SizedFile } from '$lib/canvas/dirlabels';
 import { decodeFile, type FileData } from '$lib/canvas/data/wire';
 import { createContext } from '$lib/canvas/renderer/gl';
@@ -174,6 +175,9 @@ export class CanvasApp {
   private languageTint = false;
   private dirLabels = false;
   private layout: Layout | null = null;
+  private layouts = new LayoutClient((id, p) => this.place(id, p));
+  private placing: { id: number; done: () => void }[] = [];
+  private freshScene = false;
   private pal: Palette;
 
   private pending: string[] = [];
@@ -293,9 +297,7 @@ export class CanvasApp {
         this.invalidate();
       },
       bench: (seconds = 12, onFrame?: (s: CanvasStats) => void) => this.bench(seconds, onFrame),
-      relayout: () => {
-        if (this.lastSource) this.open(this.lastSource);
-      },
+      relayout: () => (this.lastSource ? this.open(this.lastSource) : Promise.resolve()),
       // The layout as a pure function, for measuring it without going through
       // a scene: scripts/stability-check.mjs asks it the same question twice
       // with one file changed.
@@ -336,21 +338,13 @@ export class CanvasApp {
     this.drawNow();
   }
 
-  /** Replace the whole scene. Layout runs synchronously, texture upload is
-   *  spread across frames so opening a large repo does not lock the window. */
-  open(source: RepoSource, keepView = false, filling = false): void {
-    // Reusing the scene is the difference between a relayout being free and
-    // costing what a first load costs; see Scene.relayout. Only possible when
-    // the view is being kept, which is also the only time it matters.
-    const reuse = keepView && this.scene !== null;
+  /** Replace the whole scene. The layout runs in a worker and the canvas
+   *  keeps drawing the one before until it arrives; texture upload is spread
+   *  across frames so opening a large repo does not lock the window. */
+  open(source: RepoSource, keepView = false, filling = false): Promise<void> {
     this.invalidate();
     this.lastSource = source;
-    if (!reuse) {
-      this.scene?.dispose();
-      this.scene = null;
-      this.handled = false;
-    }
-    this.hovered = null;
+    this.freshScene ||= !keepView || this.scene === null;
 
     // Decode first: the layout needs each file's line widths to work out how
     // many screen rows it takes once its long lines wrap, and wrapping is what
@@ -369,20 +363,37 @@ export class CanvasApp {
       this.decodedFrom.set(e.path, buf);
     }
 
-    const t0 = performance.now();
     // The canvas takes the window's proportions, so fitting it leaves no
     // screen unused; see rootAspect. A relayout is cut the way the layout on
     // screen was, so what moves is what changed; see computeLayout.
-    this.layout = computeLayout(
+    const id = this.layouts.request(
       source.entries.map((e) => ({ ...e, lineCols: e.lineCols ?? this.decoded.get(e.path)?.lineCols })),
       { w: this.cam.vw, h: this.cam.vh },
-      reuse ? this.layout ?? undefined : undefined,
+      keepView && (this.scene !== null || this.layouts.busy),
       filling,
     );
+    if (!this.layouts.busy) return Promise.resolve();
+    return new Promise((done) => this.placing.push({ id, done }));
+  }
+
+  private place(id: number, placed: Placed): void {
+    const source = this.lastSource!;
+    // Reusing the scene is the difference between a relayout being free and
+    // costing what a first load costs; see Scene.relayout. Only possible when
+    // the view is being kept, which is also the only time it matters.
+    const reuse = !this.freshScene && this.scene !== null;
+    this.freshScene = false;
+    this.invalidate();
+    if (!reuse) {
+      this.scene?.dispose();
+      this.scene = null;
+      this.handled = false;
+    }
+    this.hovered = null;
+    this.layout = placed.layout;
     this.nodeByPath = new Map(this.layout.files.map((f) => [f.path, f]));
-    const stats = statsOf(this.layout);
-    this.fill = stats.fill;
-    if (!this.layout.continued) this.freshLayout = { stats, passes: passesUsed, ms: performance.now() - t0 };
+    this.fill = placed.stats.fill;
+    if (!this.layout.continued) this.freshLayout = { stats: placed.stats, passes: placed.passes, ms: placed.ms };
 
     if (reuse && this.scene) {
       // Only the panels whose texture content actually changed come back, and
@@ -438,6 +449,9 @@ export class CanvasApp {
     );
     this.scene.setBranches(hues);
     this.onLayout?.({ root: this.layout.root, hues });
+    const done = this.placing.filter((w) => w.id <= id);
+    this.placing = this.placing.filter((w) => w.id > id);
+    for (const w of done) w.done();
   }
 
   /**
@@ -513,9 +527,9 @@ export class CanvasApp {
    * appeared or disappeared: the geometry has to be recomputed, but the
    * recency glow and the camera should survive it.
    */
-  relayout(source?: RepoSource): void {
+  relayout(source?: RepoSource): Promise<void> {
     const use = source ?? this.lastSource;
-    if (use) this.open(use, true);
+    return use ? this.open(use, true) : Promise.resolve();
   }
 
   /**
@@ -532,6 +546,7 @@ export class CanvasApp {
   settling(): boolean {
     return (
       this.pending.length > 0
+      || this.layouts.busy
       || (this.scene?.animating ?? false)
       || (this.scene?.changes.changing ?? false)
       // A picture still fading in: an export or a check reading pixels now
@@ -851,9 +866,9 @@ export class CanvasApp {
     if (!source || !this.scene) return;
     for (const path of paths) {
       const buf = source.payload(path);
-      if (!buf || !this.nodeByPath.has(path)) continue;
+      if (!buf) continue;
       this.decoded.set(path, decodeFile(buf));
-      this.pending.push(path);
+      if (this.nodeByPath.has(path)) this.pending.push(path);
     }
     this.invalidate();
   }
@@ -1562,5 +1577,6 @@ export class CanvasApp {
     cancelAnimationFrame(this.raf);
     this.observer.disconnect();
     this.scene?.dispose();
+    this.layouts.dispose();
   }
 }

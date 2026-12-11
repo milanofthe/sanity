@@ -261,7 +261,7 @@ const cost = await page.evaluate(async () => {
   const source = app.lastSource;
   const run = async () => {
     const t0 = performance.now();
-    app.open(source, true);
+    await app.open(source, true);
     const queued = app.pending.length;
     let frames = 0;
     while (app.settling() && frames < 900) {

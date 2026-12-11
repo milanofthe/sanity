@@ -113,7 +113,7 @@ const del = await page.evaluate(async (path) => {
   const app = window.__sanity.app;
   const layers = app.scene.residency.textures.stats().layers;
   const src = app.lastSource;
-  app.relayout({ ...src, entries: src.entries.filter((e) => e.path !== path) });
+  await app.relayout({ ...src, entries: src.entries.filter((e) => e.path !== path) });
   // The rest of the panels arriving from the reopen, as the loop would.
   while (app.pending.length > 0) app.uploadBudget();
   await window.__check.step(0.02);

@@ -82,7 +82,7 @@ const relaid = await page.evaluate(async () => {
   // different slot. The same shape of change a watcher-driven relayout makes,
   // and far bigger, so the movement is unambiguous.
   const kept = source.entries.slice(0, Math.floor(source.entries.length * 0.7));
-  app.open({ ...source, entries: kept }, true);
+  await app.open({ ...source, entries: kept }, true);
   return { files: kept.length, settling: app.settling() };
 });
 console.log(`relaid out to ${relaid.files} files, settling ${relaid.settling}`);

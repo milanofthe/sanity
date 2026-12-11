@@ -4,7 +4,7 @@ import { open, save } from '@tauri-apps/plugin-dialog';
 import type { CanvasApp } from '$lib/canvas/app';
 import type { FileHits } from '$lib/canvas/content';
 import { expandLines } from '$lib/canvas/data/tabs';
-import type { MediaSize } from '$lib/canvas/layout/tree';
+import { sameMedia, type MediaSize } from '$lib/canvas/layout/tree';
 import { decodeFile, type FileData } from '$lib/canvas/data/wire';
 import type { TextSource } from '$lib/canvas/renderer/scene';
 import { project, type FileGroup } from '$lib/state/project.svelte';
@@ -178,7 +178,7 @@ function readReply<H>(reply: ArrayBuffer): H & { parts: [string, ArrayBuffer][] 
 
 const resized = (a: ScanFile | undefined, b: ScanFile): boolean =>
   !a || a.lineCount !== b.lineCount || a.maxCols !== b.maxCols || a.clipCols !== b.clipCols
-  || JSON.stringify(a.media ?? null) !== JSON.stringify(b.media ?? null);
+  || !sameMedia(a.media, b.media);
 
 export async function fillRepo(app: CanvasApp): Promise<boolean> {
   await watchFailures();
@@ -214,8 +214,7 @@ export async function fillRepo(app: CanvasApp): Promise<boolean> {
     project.reading = batch.done ? null : { read: batch.read, total: batch.total };
     const now = performance.now();
     if (relayout && (batch.done || now - lastLayout > Math.max(RELAYOUT_MIN_GAP_MS, RELAYOUT_GAP_PER_COST * cost))) {
-      openLoaded(app, true, !batch.done);
-      app.followFit();
+      void openLoaded(app, true, !batch.done).then(() => app.followFit());
       layouts++;
       cost = performance.now() - now;
       lastLayout = now;
@@ -272,8 +271,8 @@ function lineColsFrom(sample: number[], lineCount: number): Uint16Array {
   return out;
 }
 
-export function openLoaded(app: CanvasApp, keepView = false, filling = false): void {
-  if (!scan) return;
+export function openLoaded(app: CanvasApp, keepView = false, filling = false): Promise<void> {
+  if (!scan) return Promise.resolve();
   const files = shownRows ? [...shownRows.values()] : scan.files;
   const entries = files
     .map((f) => ({
@@ -297,7 +296,7 @@ export function openLoaded(app: CanvasApp, keepView = false, filling = false): v
     .map((e) => ({ path: e.path, version: e.media?.version }));
   if (pictures.length > 0) void loadThumbs(pictures, () => app.invalidate());
   const documents = new Set(entries.filter((e) => e.media?.kind === 'document').map((e) => e.path));
-  app.open(
+  return app.open(
     {
       entries,
       projectFiles: files,
@@ -384,7 +383,7 @@ async function forget(paths: string[]): Promise<void> {
 }
 
 async function restructure(app: CanvasApp): Promise<void> {
-  openLoaded(app, true);
+  await openLoaded(app, true);
 }
 
 let failureListener: Promise<UnlistenFn> | null = null;
