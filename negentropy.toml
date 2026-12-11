@@ -17,37 +17,3 @@ check = "comment"
 match = '^web/src/lib/tokens\.css: .*Packages/Color Scheme - Default'
 reason = "Sublime Text ships its default colour schemes only inside the application, so the source of these verbatim values has no public URL to link."
 
-[[reported]]
-check = "comment"
-match = '^web/src/lib/state/ui\.svelte\.ts: .*/\* WebKitGTK composites a view transition'
-reason = "It records why the theme change skips the view transition on Linux, a WebKitGTK crash for which no public bug report was found to link."
-
-[[reported]]
-check = "comment"
-match = '^crates/sanity-core/src/simple\.rs: // (Measured on 18,452 lines|file inside an ERROR node|percent of four files there)'
-reason = "The measurement of the two Verilog grammars is the reason the crate lexes Verilog-A itself, and code cannot express it."
-
-[[reported]]
-check = "comment"
-match = '^crates/sanity-core/src/scan\.rs: // (Contiguous slices per thread|threads, which took 2\.6 s)'
-reason = "The timing that rejected contiguous slices per thread is the reason for the heaviest-first queue, which a test pins but cannot explain."
-
-[[reported]]
-check = "comment"
-match = '^crates/sanity-core/src/scan\.rs: // (A filter that drew generated files|picker, although a docs repository)'
-reason = "The comment records a rejected filter and its measurement, so that it is not added again, and code cannot hold a removed design."
-
-[[reported]]
-check = "comment"
-match = '^scripts/appimage-env\.sh: # VP9 only'
-reason = "The choice of VP9 over H.264 for the AppImage is a licensing decision, which no name or test can state and which has no issue yet."
-
-[[reported]]
-check = "comment"
-match = '^src-tauri/src/lib\.rs: // Decoded here, because 119 screenshots'
-reason = "This is the measurement behind decoding thumbnails in the backend, which has no issue to link to."
-
-[[reported]]
-check = "comment"
-match = '^src-tauri/src/lib\.rs: // Reads the tree on every call'
-reason = "This is the measurement behind searching the files on disk for every query instead of holding their text, which has no issue to link to."

@@ -286,7 +286,7 @@ fn trim_thumb_cache(dir: &Path) {
     }
 }
 
-// Decoded here, because 119 screenshots take 241 ms and 1 MB here against 2.1 s and 41 MB through WebKit.
+// Why thumbnails are decoded in the backend: https://github.com/milanofthe/sanity/issues/89
 #[tauri::command]
 async fn thumbs(
     paths: Vec<String>,
@@ -938,7 +938,7 @@ struct FoundResult {
     elapsed_ms: u32,
 }
 
-// Reads the tree on every call, because 18.6 MB over 1062 files take 7 to 8 ms warm on eight cores.
+// Why the files are read for every query: https://github.com/milanofthe/sanity/issues/89
 #[tauri::command]
 async fn find_text(
     query: String,

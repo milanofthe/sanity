@@ -68,8 +68,7 @@ class UiState {
 			this.repaint?.();
 		};
 		const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-		/* WebKitGTK composites a view transition even without accelerated compositing, which it runs
-		   without on NVIDIA and wherever GTK has no GL, and the window crashes. */
+		// WebKitGTK crashes on a view transition without accelerated compositing: https://bugs.webkit.org/show_bug.cgi?id=321683
 		if (still || isWebKitGTK() || typeof document.startViewTransition !== 'function') {
 			change();
 			return;

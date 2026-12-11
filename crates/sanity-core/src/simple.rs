@@ -1,6 +1,4 @@
-// Measured on 18,452 lines of Verilog-A, tree-sitter-verilog 1.0.3 left 29 to 100 percent of each
-// file inside an ERROR node, where nothing is captured, and tree-sitter-systemverilog left 100
-// percent of four files there, so Verilog-A is lexed here rather than parsed.
+// Why Verilog-A is lexed here rather than parsed: https://github.com/milanofthe/sanity/issues/89
 
 use crate::tokenize::Builder;
 use crate::wire::{FileData, Kind};

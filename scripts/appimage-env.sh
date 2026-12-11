@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The variables that https://github.com/linuxdeploy/linuxdeploy-plugin-gstreamer reads, which copies every plugin it finds unless told otherwise.
-# VP9 only: libvpx is BSD licensed and the format royalty free, while x264 is GPL and H.264 patent encumbered.
+# Why VP9 only: https://github.com/milanofthe/sanity/issues/76
 set -euo pipefail
 
 out="${1:?usage: $0 <output directory>}"
