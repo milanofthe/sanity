@@ -408,3 +408,38 @@ export const MEDIA_URGENT_QUIET_MS = 32;
  * 800 ms each, for one pixel.
  */
 export const MEDIA_ROUNDING_PX = 2;
+
+/**
+ * Milliseconds the camera has to hold still before the view counts as at
+ * rest, which draws text from the exact glyph atlas, pictures 1:1 and the far
+ * view from its rest image.
+ *
+ * At rest only after a moment, not in the first frame without movement.
+ * Input arrives at its own rate rather than once per frame, and whatever else
+ * keeps the frame loop going, detail streaming in or a picture fading, draws
+ * frames between two steps of a zoom. Each of those counted as rest, so every
+ * other frame of a gesture drew the text from the exact atlas and the
+ * pictures 1:1 and the next from the fixed ones: 159 switches in 160 frames
+ * of a wheel zoom, which was visible as flicker.
+ */
+export const REST_QUIET_MS = 150;
+
+/**
+ * How much of a line box a token bar is worth as ink, which weighs the colour
+ * of a bar between its token colour and the panel behind it.
+ *
+ * The 86 characters that code is made of, rasterised at the atlas size, put
+ * ink on 15.2 percent of a character cell, which is 21.3 percent of a line
+ * box. The overview texture that the bars take over from is rasterised with
+ * its saturation weighting and comes out far stronger than the ink alone, so
+ * at 0.21 the panel lost a third of its luminance the moment the bars
+ * arrived. Measured across the hand-over as the spread in mean luminance:
+ *
+ *   0.21   18.8, the bars visibly weaker than both neighbours
+ *   0.30   16.0
+ *   0.42   12.3
+ *   0.55    8.8
+ *   0.68    6.7, the flattest, and still an average rather than the flat
+ *          token colour that a bar was drawn in before
+ */
+export const BAR_INK = 0.68;
