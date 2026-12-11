@@ -69,11 +69,6 @@ export class RasterPool {
     return this.waiting.size >= this.workers.length * PER_WORKER;
   }
 
-  /** Jobs handed over and not yet back. */
-  get busy(): number {
-    return this.waiting.size;
-  }
-
   dispose(): void {
     for (const w of this.workers) w.terminate();
     this.workers = [];

@@ -94,8 +94,6 @@ export interface RepoSource {
   imageBytes?: (path: string, level: number) => Promise<ArrayBuffer | null>;
 }
 
-const UPLOAD_BUDGET_MS = 6;
-
 /** How long following the layout's proportions takes, per relayout. */
 const FOLLOW_FIT_S = 0.3;
 
@@ -1163,10 +1161,12 @@ export class CanvasApp {
   }
 
   private uploadBudget(): void {
-    if (!this.scene || !this.layout || this.pending.length === 0) return;
+    if (!this.scene) return;
+    this.scene.startWrites();
+    if (!this.layout || this.pending.length === 0) return;
     const t0 = performance.now();
     while (
-      this.pending.length > 0 && performance.now() - t0 < UPLOAD_BUDGET_MS
+      this.pending.length > 0 && performance.now() - t0 < this.scene.writeBudget()
       // The workers rasterising the overviews are busy: the rest waits for a
       // later frame rather than queueing copies of its token arrays.
       && !this.scene.rasterSaturated()
@@ -1179,6 +1179,7 @@ export class CanvasApp {
       if (node && data) this.scene.ensure(node, data);
       this.uploaded++;
     }
+    this.scene.spendWrites(performance.now() - t0);
     this.scene.finalizeTextures();
   }
 

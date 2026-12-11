@@ -54,7 +54,7 @@ async function open(demo) {
 
 /** Stop the loop and draw frames by hand; see `step` in browser.mjs. */
 async function takeOver() {
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     window.__check.takeOver();
     const app = window.__sanity.app;
     window.__shoot = async (seconds, fps) => {
@@ -89,9 +89,9 @@ async function takeOver() {
 
 /** The text of what is on screen, for the scenes readable enough to show it. */
 const textIn = () => page.evaluate(async () => {
-  window.__check.step(0);
+  await window.__check.step(0);
   await window.__sanity.app.lastSource?.ready?.();
-  window.__check.step(0);
+  await window.__check.step(0);
 });
 
 /**
@@ -122,9 +122,9 @@ async function shoot(name, homeName = null) {
 // --- The whole project, its directories named. -----------------------------
 await open('pathsim');
 await takeOver();
-await page.evaluate(() => {
+await page.evaluate(async () => {
   window.__sanity.app.fit(0);
-  window.__check.step(0.1);
+  await window.__check.step(0.1);
 });
 await shoot('screenshot-project.webp');
 
@@ -135,7 +135,7 @@ await page.evaluate(async () => {
   const app = window.__sanity.app;
   const d = app.layout.dirs.find((x) => x.path === 'src/pathsim');
   app.cam.fit(d.x, d.y, d.x + d.w, d.y + d.h, 0.02);
-  window.__check.step(0.1);
+  await window.__check.step(0.1);
   // As many lines in as out, so each still fits its panel and the batch
   // plays in place.
   await window.__batch([
@@ -144,14 +144,14 @@ await page.evaluate(async () => {
   ], 30, 17, 14, 4);
   // The first files are adding their lines, the last are still taking theirs
   // away: the wave caught halfway across.
-  window.__check.step(0.36);
+  await window.__check.step(0.36);
 });
 await shoot(null, 'sanity-change.png');
 
 // --- One change, where the code can be read. --------------------------------
 await open('pathsim');
 await takeOver();
-await page.evaluate(() => {
+await page.evaluate(async () => {
   const app = window.__sanity.app;
   const path = 'src/pathsim/blocks/scope.py';
   // No breadcrumb over the code: this one is about the lines.
@@ -161,17 +161,17 @@ await page.evaluate(() => {
   // The panel's left edge a little inside the view, the changed lines a
   // third of the way down.
   Object.assign(app.cam, window.__lines(path, at));
-  window.__check.step(0.1);
+  await window.__check.step(0.1);
   // The file with six of its lines taken out, quietly, and then the file as
   // it is: the six arrive as added lines. The other way round, an edit of
   // the file, would draw the demo's text, which cannot be edited, in the
   // colours of lines moved from elsewhere.
   const original = app.scene.files.get(path).data;
   app.touch(path, window.__edit(path, at, 6, 0, 0), false);
-  window.__check.step(2);
+  await window.__check.step(2);
   app.touch(path, original);
   // Into the arrival: the new lines at their greenest.
-  window.__check.step(0.4);
+  await window.__check.step(0.4);
 });
 await textIn();
 await page.evaluate(() => window.__check.step(0));
@@ -199,9 +199,9 @@ await page.evaluate(async ({ log, shown, touched }) => {
   // The whole project: the commit's four files are in tests and src, far
   // apart, and the box around them is most of it anyway.
   app.fit(0);
-  window.__check.step(0.1);
+  await window.__check.step(0.1);
   await window.__batch(touched, 20, 9, 12, 2);
-  window.__check.step(0.34);
+  await window.__check.step(0.34);
 }, { log, shown, touched });
 await shoot(null, 'sanity-history.png');
 

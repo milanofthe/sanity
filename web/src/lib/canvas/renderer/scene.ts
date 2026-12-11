@@ -41,7 +41,7 @@ import {
   labelAt, MIN_LABELLED, PLATE_PAD, placeLabels, type Placement, type ScreenDir,
 } from '$lib/canvas/dirlabels';
 import { TILE_GUTTER, TileCache, tileWorld } from './tiles';
-import { sharedPool, type RasterPool } from './rasterpool';
+import { sharedPool, type RasterLevel, type RasterPool } from './rasterpool';
 import {
   createProgram, instanceAttribs, quadAttrib, uniforms, unitQuad,
   InstanceBuffer, type GL,
@@ -114,6 +114,25 @@ export interface SceneFile {
   /** Seconds its arrival has waited for the detail it is to be shown with;
    *  see `ARRIVAL_WAIT_S`. */
   waited: number;
+  writing: PendingWrite | null;
+}
+
+const NO_SLOT: Slot = { classIdx: 0, chunkIdx: 0, layer: 0, texRows: 0, level: BASE_LEVEL, released: true };
+
+interface Arrived {
+  f: SceneFile;
+  w: PendingWrite;
+  slot: Slot;
+  levels: RasterLevel[];
+}
+
+interface PendingWrite {
+  data: FileData;
+  cols: number;
+  rows: Uint32Array;
+  base: Slot | null;
+  detail: Slot | null;
+  left: number;
 }
 
 /**
@@ -165,11 +184,13 @@ export interface FrameStats {
 }
 
 /**
- * Time a frame may spend writing overview detail for panels that just grew
- * large enough on screen to need it. Spent after the frame is drawn, so what
- * is on screen never waits for it; what it writes shows on the next frame.
+ * Time a frame may spend on the main thread writing overviews: uploading what
+ * the workers sent back, handing over the files of a project being opened, and
+ * asking for detail for panels that just grew large enough on screen to need
+ * it, in that order. Detail is asked for after the frame is drawn, so what is
+ * on screen never waits for it; what it writes shows on a later frame.
  */
-const STREAM_BUDGET_MS = 4;
+const UPLOAD_BUDGET_MS = 6;
 
 /**
  * Bytes of overview detail held per device pixel of the canvas.
@@ -981,6 +1002,7 @@ export class Scene {
         this.dropDetail(f);
         continue;
       }
+      this.cancelWrite(f);
       f.anim = fadeOut(f.node);
       f.change = null;
       f.leaving = true;
@@ -1027,7 +1049,6 @@ export class Scene {
       }
 
       f.node = node;
-      node.layer = f.slot.layer;
     }
     this.index();
     return rewrite;
@@ -1172,12 +1193,12 @@ export class Scene {
     this.textures.setColors(pal.overview);
     for (const f of this.files.values()) {
       if (f.node.stub) continue;
-      // Every base again, on the workers when there are some: a theme
+      // Every overview again, on the workers when there are some: a theme
       // switch on a hundred thousand files would otherwise hold the window
       // for half a minute. Each panel keeps its old colours until its new
       // ones are in.
-      this.writeBase(f);
-      if (f.detail) this.textures.write(f.detail, f.data, f.node.geom.cols, f.rows);
+      const w = f.writing;
+      this.write(f, w?.data ?? f.data, (w?.detail ?? f.detail)?.level ?? null, true);
     }
     this.textures.finalize();
     this.tiles.invalidateAll();
@@ -1190,7 +1211,7 @@ export class Scene {
     if (node.stub) {
       this.add(node.path, {
         node, data,
-        slot: { classIdx: 0, chunkIdx: 0, layer: 0, texRows: 0, level: BASE_LEVEL },
+        slot: NO_SLOT,
         detail: null,
         rows: new Uint32Array(1),
         since: Infinity, shownMark: 0, state: aggregateState(data), anim: this.animFor(node),
@@ -1201,42 +1222,166 @@ export class Scene {
         drawnAt: -1,
         ready: true,
         waited: 0,
+        writing: null,
       });
       return;
     }
-    const rows = wrapOffsets(data.lineCols, node.geom.cols);
-    // The texture is as tall as the file is on screen, wrapped rows included,
-    // so a row of the texture is a row of the panel either way.
-    const slot = this.textures.allocate(rows[data.lineCount], BASE_LEVEL);
-    node.layer = slot.layer;
     const f: SceneFile = {
-      node, data, slot, detail: null, rows, ready: false, since: Infinity, shownMark: 0, state: aggregateState(data),
+      node, data, slot: NO_SLOT, detail: null, rows: new Uint32Array(1), ready: false, since: Infinity, shownMark: 0,
+      state: aggregateState(data),
       family: familyOf(data.langId),
       anim: this.animFor(node),
-      wroteRows: rows[data.lineCount], wroteCols: node.geom.cols,
+      wroteRows: 0, wroteCols: 0,
       sig: signatures(data.lineCount, data.lineCols, data.spanStart, data.spans),
       change: null,
       drawnAt: -1,
       waited: 0,
+      writing: null,
     };
     this.add(node.path, f);
-    this.writeBase(f);
+    this.write(f, data, null, true);
   }
 
-  private writeBase(f: SceneFile): void {
-    const pool = this.pool;
-    if (!pool) {
-      this.textures.write(f.slot, f.data, f.node.geom.cols, f.rows);
-      f.ready = true;
-      this.invalidateTiles(f);
+  /**
+   * Put a version of a file's overview on screen: `data` at the panel's
+   * column width, into the base and, when `detail` is a level, a finer layer.
+   *
+   * Rasterised on the workers where there are some, into layers of its own,
+   * and swapped in whole when the last of them is back: until then the panel
+   * keeps drawing the version it had, rows, layers and lines together. A
+   * newer write supersedes one still out, which gives its layers back.
+   */
+  private write(f: SceneFile, data: FileData, detail: number | null, base: boolean): void {
+    this.cancelWrite(f);
+    if (data !== f.data) f.sig = signatures(data.lineCount, data.lineCols, data.spanStart, data.spans);
+    if (f.node.stub) {
+      this.show(f, data, f.rows);
       return;
     }
-    this.textures.writeAsync(pool, f.slot, f.data, f.node.geom.cols, f.rows, () => {
-      f.ready = true;
-      this.invalidateTiles(f);
-      this.onChange?.();
-    });
+    const cols = f.node.geom.cols;
+    const rows = wrapOffsets(data.lineCols, cols);
+    const total = rows[data.lineCount];
+    const w: PendingWrite = { data, cols, rows, base: null, detail: null, left: 0 };
+    if (base) {
+      w.base = this.textures.allocate(total, BASE_LEVEL);
+      w.left++;
+      this.baseWrites++;
+    }
+    if (detail !== null) {
+      w.detail = this.textures.allocate(total, detail);
+      this.detailBytes += this.textures.slotBytes(w.detail);
+      w.left++;
+      if (!base) this.detailWrites++;
+    }
+    f.writing = w;
+    for (const slot of [w.base, w.detail]) {
+      if (!slot) continue;
+      if (this.pool) {
+        this.textures.rasterAsync(this.pool, slot, data, cols, rows, (levels) => {
+          this.arrived.push({ f, w, slot, levels });
+          this.onChange?.();
+        });
+      } else {
+        this.textures.write(slot, data, cols, rows);
+        if (--w.left === 0) this.landed(f, w);
+      }
+    }
   }
+
+  /** A new frame's budget, spent first on what the workers sent back. */
+  startWrites(): void {
+    this.writeLeft = UPLOAD_BUDGET_MS;
+    this.uploadArrived();
+  }
+
+  /** What is left of this frame's budget, for the caller handing over files. */
+  writeBudget(): number {
+    return this.writeLeft;
+  }
+
+  spendWrites(ms: number): void {
+    this.writeLeft -= ms;
+  }
+
+  private uploadArrived(): void {
+    const t0 = performance.now();
+    const q = this.arrived;
+    let i = 0;
+    while (i < q.length && performance.now() - t0 < this.writeLeft) {
+      const a = q[i];
+      const l = a.levels.pop();
+      if (l && !a.slot.released) this.textures.upload(a.slot, l.level, l.w, l.h, l.data);
+      if (l && a.levels.length > 0) continue;
+      i++;
+      if (!a.slot.released && --a.w.left === 0) this.landed(a.f, a.w);
+    }
+    q.splice(0, i);
+    this.writeLeft -= performance.now() - t0;
+  }
+
+  private arrived: Arrived[] = [];
+  private writeLeft = UPLOAD_BUDGET_MS;
+
+  private landed(f: SceneFile, w: PendingWrite): void {
+    this.settleWrite(w);
+    f.writing = null;
+    if (this.files.get(f.node.path) !== f || f.node.stub) {
+      this.releaseWrite(w);
+      return;
+    }
+    if (w.cols !== f.node.geom.cols) {
+      this.releaseWrite(w);
+      this.write(f, w.data, w.detail?.level ?? null, w.base !== null);
+      return;
+    }
+    if (w.base) {
+      this.textures.release(f.slot);
+      f.slot = w.base;
+      f.wroteRows = w.rows[w.data.lineCount];
+      f.wroteCols = w.cols;
+      if (!w.detail) this.dropDetail(f);
+    }
+    if (w.detail) {
+      this.dropDetail(f);
+      f.detail = w.detail;
+      this.detailed.add(f);
+    }
+    this.show(f, w.data, w.rows);
+    f.ready = true;
+    this.invalidateTiles(f);
+    this.onChange?.();
+  }
+
+  private show(f: SceneFile, data: FileData, rows: Uint32Array): void {
+    f.data = data;
+    f.state = aggregateState(data);
+    f.family = familyOf(data.langId);
+    f.rows = rows;
+  }
+
+  private cancelWrite(f: SceneFile): void {
+    const w = f.writing;
+    if (!w) return;
+    f.writing = null;
+    this.settleWrite(w);
+    this.releaseWrite(w);
+  }
+
+  private settleWrite(w: PendingWrite): void {
+    if (w.base) this.baseWrites--;
+    else if (w.detail) this.detailWrites--;
+  }
+
+  private releaseWrite(w: PendingWrite): void {
+    if (w.base) this.textures.release(w.base);
+    if (w.detail) {
+      this.detailBytes -= this.textures.slotBytes(w.detail);
+      this.textures.release(w.detail);
+    }
+  }
+
+  private baseWrites = 0;
+  private detailWrites = 0;
 
   /** Rasterises the base overviews of a project being opened; see
    *  rasterpool.ts. Null where workers are not available. */
@@ -1251,15 +1396,15 @@ export class Scene {
     return this.pool?.saturated ?? false;
   }
 
-  /** Overviews still out on a worker. */
   /** Detail this view asked for and has not got yet: overview levels still
    *  to be written, or tiles still to be made. */
   detailPending(): boolean {
-    return this.streamPending || this.tilesPending;
+    return this.streamPending || this.tilesPending || this.detailWrites > 0;
   }
 
+  /** Overviews still out on a worker, other than detail streaming in. */
   rasterBusy(): boolean {
-    return (this.pool?.busy ?? 0) > 0;
+    return this.baseWrites > 0;
   }
 
   /**
@@ -1276,33 +1421,7 @@ export class Scene {
       return;
     }
     f.node = node;
-    f.data = data;
-    f.state = aggregateState(data);
-    f.family = familyOf(data.langId);
-    f.sig = signatures(data.lineCount, data.lineCols, data.spanStart, data.spans);
-    if (node.stub) return;
-    f.rows = wrapOffsets(data.lineCols, node.geom.cols);
-    const rows = f.rows[data.lineCount];
-    if (!this.textures.fitsSlot(f.slot, rows)) {
-      // A different height class needs a different layer. Swapped here rather
-      // than when the relayout decided so, because until this point the old
-      // layer is what the panel is drawing.
-      this.textures.release(f.slot);
-      f.slot = this.textures.allocate(rows, BASE_LEVEL);
-    }
-    f.slot.texRows = this.textures.rowsFor(f.slot, rows);
-    this.textures.write(f.slot, data, node.geom.cols, f.rows);
-    f.ready = true;
-    // The detail follows, or goes and is asked for again once it is drawn.
-    if (f.detail && !this.textures.fitsSlot(f.detail, rows)) this.dropDetail(f);
-    if (f.detail) {
-      f.detail.texRows = this.textures.rowsFor(f.detail, rows);
-      this.textures.write(f.detail, data, node.geom.cols, f.rows);
-    }
-    f.wroteRows = f.rows[data.lineCount];
-    f.wroteCols = node.geom.cols;
-    node.layer = f.slot.layer;
-    this.invalidateTiles(f);
+    this.write(f, data, f.detail?.level ?? null, true);
   }
 
   /**
@@ -1325,7 +1444,7 @@ export class Scene {
     // the file will actually be showing rather than against a version that is
     // on its way out. Two saves in quick succession are two changes, not a
     // tangle.
-    if (f.change?.pending) this.applyData(f, f.change.pending);
+    if (f.change?.pending) this.write(f, f.change.pending, f.detail?.level ?? null, true);
     f.change = null;
 
     const next = signatures(data.lineCount, data.lineCols, data.spanStart, data.spans);
@@ -1335,7 +1454,7 @@ export class Scene {
     // animating each line individually would say less than replacing the
     // panel. A checkout is the second case.
     if (diff.wholesale || (diff.removed.length === 0 && diff.added.length === 0)) {
-      this.applyData(f, data);
+      this.write(f, data, f.detail?.level ?? null, true);
       if (warm) this.warmUp(f, delay);
       return;
     }
@@ -1364,21 +1483,6 @@ export class Scene {
     f.shownMark = delay > 0 ? 0 : 1;
   }
 
-  /** Put a new version of a file on screen. */
-  private applyData(f: SceneFile, data: FileData): void {
-    f.data = data;
-    f.state = aggregateState(data);
-    f.sig = signatures(data.lineCount, data.lineCols, data.spanStart, data.spans);
-    if (f.node.stub) return;
-    f.rows = wrapOffsets(data.lineCols, f.node.geom.cols);
-    this.textures.write(f.slot, data, f.node.geom.cols, f.rows);
-    f.ready = true;
-    if (f.detail) this.textures.write(f.detail, data, f.node.geom.cols, f.rows);
-    f.wroteRows = f.rows[data.lineCount];
-    f.wroteCols = f.node.geom.cols;
-    this.invalidateTiles(f);
-  }
-
   /**
    * Advance a change by `dt`, swapping the content when the removal is done.
    *
@@ -1391,8 +1495,12 @@ export class Scene {
     ch.t += dt;
     if (ch.phase === 'remove') {
       if (ch.t < timing.changeOut) return true;
-      // The old lines are gone; now the new ones arrive.
-      if (ch.pending) this.applyData(f, ch.pending);
+      // The old lines are gone; now the new ones arrive, once their overview
+      // is written, so the panel never shows them over the old one.
+      if (ch.pending && f.data !== ch.pending && f.writing?.data !== ch.pending) {
+        this.write(f, ch.pending, f.detail?.level ?? null, true);
+      }
+      if (ch.pending && f.data !== ch.pending) return true;
       ch.pending = null;
       ch.phase = 'add';
       ch.t = 0;
@@ -1494,7 +1602,10 @@ export class Scene {
    */
   forgetChanges(): void {
     for (const f of this.active) {
-      if (f.change?.pending) this.applyData(f, f.change.pending);
+      if (f.change?.pending) {
+        f.change.pending.lineState.fill(LineState.Unchanged);
+        this.write(f, f.change.pending, f.detail?.level ?? null, true);
+      }
       f.change = null;
       f.since = Infinity;
       f.shownMark = 0;
@@ -1661,7 +1772,7 @@ export class Scene {
       ticking = true;
       if (clock.now() - this.movedAt >= REST_QUIET_MS) redraw = true;
     }
-    if (this.animating || this.streamPending || this.tilesPending || this.media?.fading()) {
+    if (this.animating || this.streamPending || this.tilesPending || this.arrived.length > 0 || this.media?.fading()) {
       ticking = true;
       redraw = true;
     }
@@ -1670,6 +1781,7 @@ export class Scene {
   }
 
   render(cam: Camera, dt: number): void {
+    this.uploadArrived();
     const t0 = performance.now();
     // The clock eviction order is measured in, and the device ratio the
     // picture resolution is asked for in; both are per frame. Whether the
@@ -1746,6 +1858,7 @@ export class Scene {
     this.stream(this.frameNo);
     this.stats.streamMs = performance.now() - ts;
     this.stats.detailWrites = this.frameWrites;
+    this.writeLeft = UPLOAD_BUDGET_MS;
   }
 
   /**
@@ -3104,9 +3217,8 @@ export class Scene {
     const wanted = this.wanted;
     this.streamPending = false;
     if (wanted.size === 0) return;
-    // Not while a project is still being opened: detail is written on this
-    // thread, for panels most of which have no base yet, and doing it then
-    // took a third of the main thread from the opening it was slowing down.
+    // Not while a project is still being opened, whose bases go to the
+    // workers first.
     if (this.rasterBusy()) {
       this.streamPending = true;
       return;
@@ -3117,13 +3229,13 @@ export class Scene {
     // detail stopped streaming after fifteen files out of ten thousand.
     const t0 = performance.now();
     while (wanted.size > 0) {
-      if (performance.now() - t0 > STREAM_BUDGET_MS) {
+      if (performance.now() - t0 > this.writeLeft) {
         this.streamPending = true;
         break;
       }
       const { key: f, level } = wanted.take()!;
       // Gone, or rewritten since it was asked for.
-      if (this.files.get(f.node.path) !== f || f.node.stub) continue;
+      if (this.files.get(f.node.path) !== f || f.node.stub || f.writing) continue;
       if (f.detail && f.detail.level <= level) continue;
       const rows = f.rows[f.data.lineCount];
       const bytes = this.textures.bytesFor(rows, level);
@@ -3134,12 +3246,7 @@ export class Scene {
         wanted.clear();
         break;
       }
-      this.dropDetail(f);
-      const slot = this.textures.allocate(rows, level);
-      this.textures.write(slot, f.data, f.node.geom.cols, f.rows);
-      f.detail = slot;
-      this.detailBytes += bytes;
-      this.detailed.add(f);
+      this.write(f, f.data, level, false);
       this.frameWrites++;
       this.streamPending = true;
     }

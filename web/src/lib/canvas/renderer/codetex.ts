@@ -14,7 +14,7 @@ import { overview } from '$lib/metrics';
 import { rgb } from '$lib/canvas/colour';
 import type { FileData } from '$lib/canvas/data/wire';
 import { OverviewRaster } from './raster';
-import type { RasterPool } from './rasterpool';
+import type { RasterLevel, RasterPool } from './rasterpool';
 import type { GL } from './gl';
 
 /**
@@ -260,23 +260,10 @@ export class OverviewTextures {
    *  before filling it, so a new occupant cannot see the old one. */
   release(slot: Slot): void {
     const chunk = this.classes[slot.classIdx]?.chunks[slot.chunkIdx];
-    if (!chunk) return;
+    if (!chunk || slot.released) return;
     slot.released = true;
-    if (chunk.free.includes(slot.layer)) return;
     chunk.free.push(slot.layer);
     chunk.live--;
-  }
-
-  /** Whether a file of this many rows still fits the slot it has, so a
-   *  relayout can keep the layer instead of taking another. */
-  fitsSlot(slot: Slot, lineCount: number): boolean {
-    return slot.classIdx === slot.level * HEIGHT_CLASSES.length + this.heightFor(lineCount);
-  }
-
-  /** Texel rows a file of this many rows covers in the slot's class. */
-  rowsFor(slot: Slot, lineCount: number): number {
-    const cls = this.classes[slot.classIdx];
-    return Math.min(cls.baseRows, Math.max(1, lineCount));
   }
 
   /** Bytes a layer for a file of this many rows would take at `level`. */
@@ -299,13 +286,13 @@ export class OverviewTextures {
    * image and one that crawls while zooming.
    */
   /**
-   * Rasterise a file into its layer on a worker, and upload it when it is
-   * back. `done` is called then, and not at all if the slot was written again
-   * or given back in the meantime.
+   * Rasterise a file for its layer on a worker. `done` is handed the levels
+   * when they are back, to upload when the frame has time for them, and is
+   * not called at all if the slot was written again or given back meanwhile.
    */
-  writeAsync(
+  rasterAsync(
     pool: RasterPool, slot: Slot, f: FileData, panelCols: number, rows: Uint32Array,
-    done: () => void,
+    done: (levels: RasterLevel[]) => void,
   ): void {
     const gen = (slot.gen = (slot.gen ?? 0) + 1);
     const cls = this.classes[slot.classIdx];
@@ -317,8 +304,7 @@ export class OverviewTextures {
       },
       (levels) => {
         if (slot.released || slot.gen !== gen) return;
-        for (const l of levels) this.upload(slot, l.level, l.w, l.h, l.data);
-        done();
+        done(levels);
       },
     );
   }
