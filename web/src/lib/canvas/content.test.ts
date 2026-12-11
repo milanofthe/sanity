@@ -13,6 +13,10 @@ describe('the cases of find_in_text in crates/sanity-core/src/find.rs', () => {
     assert.equal(findInText('Foo FOO foo', 'foo', 10).at.length / 2, 3);
   });
 
+  test('only ASCII letters are folded', () => {
+    assert.deepEqual(findInText('\u00c4rger \u00e4rger', '\u00e4rger', 10).at, [0, 6]);
+  });
+
   test('an empty query finds nothing', () => {
     const { at, more } = findInText('anything', '', 10);
     assert.deepEqual(at, []);
@@ -47,6 +51,11 @@ describe('the cases of find_in_text in crates/sanity-core/src/find.rs', () => {
 
 test('a carriage return is not part of the line', () => {
   assert.deepEqual(findInText('ab\r\nxb\r\n', 'b', 10).at, [0, 1, 1, 1]);
+});
+
+test('a query is folded over ASCII only', () => {
+  const files = findInTexts([['a.ts', 'FOO \u00c4rger \u00e4rger']], 'Foo \u00c4rger', 10);
+  assert.deepEqual(files.map((f) => f.at), [[0, 0]]);
 });
 
 test('files with no hit are left out, and the rest come in path order', () => {
