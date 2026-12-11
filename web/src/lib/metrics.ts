@@ -233,3 +233,213 @@ export const BACKEND_REPLY_TIMEOUT_MS = 60_000;
  * one of them per key.
  */
 export const TEXT_SEARCH_DEBOUNCE_MS = 140;
+
+/**
+ * Smallest size an exact glyph atlas is built at, in device pixels of em.
+ *
+ * Four rather than the eight this started at, because text takes over from
+ * the token bars at four pixels per line, where the em is about three pixels
+ * at dpr 1. With a floor of eight, every em under 7.5 pixels was scaled from
+ * an atlas too large for it: at 8 pixels per line on a dpr 1 screen, 18.9
+ * percent of the edge pixels were mid-ramp against 18.0 drawn 1:1.
+ */
+export const EXACT_GLYPH_MIN_PX = 4;
+
+/**
+ * Texel rows per height class of the overview textures. A file lands in the
+ * smallest class at least as tall as its screen rows, capped at the largest.
+ *
+ * The classes are powers of two one apart, not four: with a factor of four
+ * between classes a 400 line file is given 1024 texel rows and wastes three
+ * quarters of them, which measured as hundreds of megabytes across a real
+ * repository. One texel row per source line is the right resolution because
+ * token geometry does not take over until three pixels per line, and lines
+ * have to stay distinguishable up to that point.
+ */
+export const HEIGHT_CLASSES = [32, 64, 128, 256, 512, 1024, 2048, 4096] as const;
+
+/**
+ * Overview rasterisations handed to a worker and not yet back, before the pool
+ * counts as full and the frame loop stops handing over files for now.
+ *
+ * A file's arrays are a few kilobytes, so this is a few megabytes in flight.
+ * Eight was too few: the frame loop hands over files between frames, and at
+ * eight per worker the workers sat idle for most of every frame waiting for
+ * the next batch.
+ */
+export const RASTER_JOBS_PER_WORKER = 128;
+
+/**
+ * Mip level of the overview that every file holds, 8 texels across, a 256th
+ * of the full texture, which is all a panel a few pixels wide can show.
+ *
+ * Level 0 is the full texture, 128 texels across, and each level after it
+ * halves both sides. Finer levels are held only for panels large enough on
+ * screen to need them, under a budget, so the memory follows the screen
+ * rather than the project: one full layer per file came to 204 KB per file,
+ * 6.1 GB at 30,000 files, and at 100,000 files the context was lost and
+ * nothing was drawn at all.
+ */
+export const BASE_LEVEL = 4;
+
+/**
+ * Storage budget of one overview array texture, from which its layer count
+ * follows, so a class of tall files gets few layers per chunk and a class of
+ * short ones many.
+ *
+ * The last chunk of every class is only partly filled. On a 989 file project,
+ * 232 of 1221 layers were empty at 8 MB, 19 percent of 273 MB, and 119 of
+ * 1108 at 4 MB, with 260 MB in total. At 1 MB the total was 244 MB, but the
+ * frame at the zoom that shows the whole project took 1.50 ms instead of
+ * 0.95, because a chunk is a draw call wherever something in it is visible.
+ */
+export const CHUNK_BUDGET_BYTES = 4 << 20;
+
+/**
+ * Sizes of the fixed glyph atlas levels, in device pixels of em, which text is
+ * drawn from while the camera moves.
+ *
+ * Close together, because the gap between them is blur. A glyph is drawn from
+ * the smallest level at least as large as it needs, so a level 2.2 times too
+ * big is a glyph minified by 2.2. Measured at dpr 2 with three levels, 80
+ * percent of the ink was half-tone at 6 pixels per line. Each step here is
+ * about 1.4, so nothing is minified by more than that.
+ */
+export const FIXED_GLYPH_SIZES = [5, 7, 10, 14, 20, 28, 40, 56, 80, 112] as const;
+
+/**
+ * Horizontal positions within a pixel that an exact glyph atlas holds each
+ * glyph at.
+ *
+ * A glyph at rest is drawn 1:1 from its cell, so it starts on a whole pixel,
+ * and a character is rarely a whole number of pixels wide: at 13.3 pixels per
+ * line on a dpr 1 screen it is 6.65, and snapping each glyph on its own made
+ * the gaps between letters alternate between 6 and 7 pixels. Browsers solve
+ * this the same way: the glyph is rasterised at a few fractional offsets, and
+ * each one is drawn from the variant nearest to where it falls, so the spacing
+ * is even to a quarter of a pixel.
+ */
+export const GLYPH_SUBPIXEL_PHASES = 4;
+
+/**
+ * Panels in view past which the canvas is drawn from tiles, and below which it
+ * is drawn live again.
+ *
+ * Measured with the whole project in view, a live frame of 1,300 panels took
+ * 0.9 ms, 10,000 took 5.3 ms and 30,000 took 16 ms. Below a few thousand the
+ * live view is cheap and exactly current, and above it the tiles pay. Two
+ * numbers, so that a view hovering around one of them does not switch on
+ * every frame.
+ */
+export const FAR_ENTER = 4000;
+export const FAR_LEAVE = 3000;
+
+/**
+ * Shortest time in milliseconds between two renders of the rest image for
+ * changes inside it, as opposed to the view moving.
+ *
+ * While a large project loads, every frame adds panels to the rest image, and
+ * rendering it again for each of them was a full live frame, 55 ms at 100,000
+ * files, on every frame for four minutes.
+ */
+export const REST_MIN_MS = 250;
+
+/**
+ * Bytes per device pixel of the canvas that pictures may hold on the GPU,
+ * above a floor of 64 MB, so that their budget follows the screen.
+ *
+ * At rest every picture on screen is made for exactly the pixels it covers,
+ * so together they are at most one screen of them: four bytes each and a
+ * third again for the mip chain, 5.4 per pixel. A picture fading in holds the
+ * one it replaces until the fade is done, which doubles that for a moment, and
+ * what was just panned past is worth keeping. A fixed 64 MB was less than one
+ * screen of 5K: sixteen pictures in view came to 96 MB, the ones on screen
+ * were evicted to make room for themselves, asked for again at once, and the
+ * pictures flickered for as long as the view held still.
+ */
+export const MEDIA_BYTES_PER_PIXEL = 16;
+
+/**
+ * Main-thread milliseconds per frame that bringing pictures in may take,
+ * charged with the uploads only, since the decoding runs off the main thread.
+ *
+ * Charging the decode was charging the budget for work the frame never did:
+ * a hundred thumbnails, whose uploads cost 1.3 ms each, were paced as though
+ * they cost six. On a folder of 118 pictures, from the canvas appearing to the
+ * last thumbnail on screen, it took 725 ms at 8 and 528 ms at 16, with the same
+ * frame times. Twelve of a sixteen millisecond frame is a floor under the rest
+ * of the scene rather than a number the pictures needed. A fixed gap of 16 ms
+ * between starts, from when a decode meant reading a multi-megabyte source,
+ * made 118 thumbnails of 128 pixels take 2.5 s to appear, one per frame, while
+ * the work itself was under a second.
+ */
+export const MEDIA_FRAME_BUDGET_MS = 12;
+
+/**
+ * Picture level, in pixels of width, up to which a request starts at once,
+ * without waiting for the camera to hold still.
+ *
+ * The waiting is there so that a pan does not spend the frame decoding
+ * sources it will have moved past. A thumbnail costs about a millisecond, it
+ * is what every small panel is drawn from at any zoom, and the next camera
+ * move does not throw it away. On a folder of 118 pictures with the wait,
+ * nothing started until the opening camera flight had finished, and the
+ * first thumbnail appeared at 700 ms.
+ */
+export const MEDIA_CHEAP_LEVEL = 128;
+
+/**
+ * Milliseconds the camera has to hold still before a picture drawn from far
+ * too little is decoded, against 100 ms for any other picture.
+ *
+ * Two frames and not zero: without the wait, a zoom sweep pulled full-size
+ * textures for every picture it passed through, 43 decodes and 58 MB held for
+ * panels that were gone by the time they arrived.
+ */
+export const MEDIA_URGENT_QUIET_MS = 32;
+
+/**
+ * Pixels a picture may fall short of its rect in height and still be
+ * resampled onto it rather than asked for again.
+ *
+ * A page is rendered at the width it is asked for and comes back at its own
+ * height, which rounds a pixel to either side of the height of the rect, and
+ * falling through to the largest size for that rendered pages at 4096 pixels,
+ * 800 ms each, for one pixel.
+ */
+export const MEDIA_ROUNDING_PX = 2;
+
+/**
+ * Milliseconds the camera has to hold still before the view counts as at
+ * rest, which draws text from the exact glyph atlas, pictures 1:1 and the far
+ * view from its rest image.
+ *
+ * At rest only after a moment, not in the first frame without movement.
+ * Input arrives at its own rate rather than once per frame, and whatever else
+ * keeps the frame loop going, detail streaming in or a picture fading, draws
+ * frames between two steps of a zoom. Each of those counted as rest, so every
+ * other frame of a gesture drew the text from the exact atlas and the
+ * pictures 1:1 and the next from the fixed ones: 159 switches in 160 frames
+ * of a wheel zoom, which was visible as flicker.
+ */
+export const REST_QUIET_MS = 150;
+
+/**
+ * How much of a line box a token bar is worth as ink, which weighs the colour
+ * of a bar between its token colour and the panel behind it.
+ *
+ * The 86 characters that code is made of, rasterised at the atlas size, put
+ * ink on 15.2 percent of a character cell, which is 21.3 percent of a line
+ * box. The overview texture that the bars take over from is rasterised with
+ * its saturation weighting and comes out far stronger than the ink alone, so
+ * at 0.21 the panel lost a third of its luminance the moment the bars
+ * arrived. Measured across the hand-over as the spread in mean luminance:
+ *
+ *   0.21   18.8, the bars visibly weaker than both neighbours
+ *   0.30   16.0
+ *   0.42   12.3
+ *   0.55    8.8
+ *   0.68    6.7, the flattest, and still an average rather than the flat
+ *          token colour that a bar was drawn in before
+ */
+export const BAR_INK = 0.68;
