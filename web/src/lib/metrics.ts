@@ -294,3 +294,29 @@ export const BASE_LEVEL = 4;
  * 0.95, because a chunk is a draw call wherever something in it is visible.
  */
 export const CHUNK_BUDGET_BYTES = 4 << 20;
+
+/**
+ * Sizes of the fixed glyph atlas levels, in device pixels of em, which text is
+ * drawn from while the camera moves.
+ *
+ * Close together, because the gap between them is blur. A glyph is drawn from
+ * the smallest level at least as large as it needs, so a level 2.2 times too
+ * big is a glyph minified by 2.2. Measured at dpr 2 with three levels, 80
+ * percent of the ink was half-tone at 6 pixels per line. Each step here is
+ * about 1.4, so nothing is minified by more than that.
+ */
+export const FIXED_GLYPH_SIZES = [5, 7, 10, 14, 20, 28, 40, 56, 80, 112] as const;
+
+/**
+ * Horizontal positions within a pixel that an exact glyph atlas holds each
+ * glyph at.
+ *
+ * A glyph at rest is drawn 1:1 from its cell, so it starts on a whole pixel,
+ * and a character is rarely a whole number of pixels wide: at 13.3 pixels per
+ * line on a dpr 1 screen it is 6.65, and snapping each glyph on its own made
+ * the gaps between letters alternate between 6 and 7 pixels. Browsers solve
+ * this the same way: the glyph is rasterised at a few fractional offsets, and
+ * each one is drawn from the variant nearest to where it falls, so the spacing
+ * is even to a quarter of a pixel.
+ */
+export const GLYPH_SUBPIXEL_PHASES = 4;
