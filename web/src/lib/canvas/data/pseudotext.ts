@@ -1,7 +1,3 @@
-// Stand-in for real file contents while the backend does not exist yet.
-// Deterministic, so a line looks the same every time it is drawn, and shaped
-// like code so the readable zoom level is a fair test of the glyph pass.
-
 import { Kind, spanCol, spanKind, spanLen, type FileData } from './wire';
 import type { TextSource } from '$lib/canvas/renderer/scene';
 

@@ -1,9 +1,6 @@
-// Synthetic repository generator, used to prove out the renderer before the
-// Rust backend exists and to stress it far past any real repo. It emits the
-// exact same wire format the backend will, so nothing here is throwaway.
-
 import { Kind, LineState, encodeFile, packSpan, type FileData } from './wire.ts';
 import type { FileEntry } from '$lib/canvas/layout/tree';
+import { PANEL_WIDTH_PERCENTILE } from '../../metrics.ts';
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -29,7 +26,6 @@ const FILE_WORDS = [
 ];
 const EXTS = ['ts', 'rs', 'py', 'go', 'c', 'h', 'tsx', 'json', 'toml', 'md'];
 
-/** Rough weighting of token kinds inside a line of code. */
 const BODY_KINDS: Kind[] = [
   Kind.Variable, Kind.Variable, Kind.Variable, Kind.Punctuation, Kind.Punctuation,
   Kind.Function, Kind.Type, Kind.Keyword, Kind.String, Kind.Number, Kind.Constant,
@@ -38,31 +34,18 @@ const BODY_KINDS: Kind[] = [
 export interface SynthOptions {
   fileCount: number;
   seed?: number;
-  /** Median line count; the distribution is log-normal around it. */
   medianLines?: number;
-  /** Fraction of lines marked as changed, to exercise the change overlay. */
   changedFraction?: number;
 }
 
-/**
- * Width a panel should be built for: the 90th percentile of line lengths, not
- * the maximum.
- *
- * The maximum is set by a single outlier, and a panel sized to it is mostly
- * empty: measured on generated repos, the widest line ran three times the
- * median, so two thirds of every panel was blank and the canvas read as full
- * of holes. Clipping the longest tenth of lines costs far less than that.
- */
-export function widthPercentile(lineCols: ArrayLike<number>, p = 0.9): number {
+export function widthPercentile(lineCols: ArrayLike<number>, p = PANEL_WIDTH_PERCENTILE): number {
   const n = lineCols.length;
   if (n === 0) return 1;
   const sorted = Array.from(lineCols as ArrayLike<number>).sort((a, b) => a - b);
-  // Ignore blank lines: they would drag the percentile down without making any
-  // panel narrower in a useful way.
-  let first = 0;
-  while (first < n && sorted[first] === 0) first++;
-  if (first >= n) return 1;
-  const idx = first + Math.floor((n - first - 1) * p);
+  let firstNonBlank = 0;
+  while (firstNonBlank < n && sorted[firstNonBlank] === 0) firstNonBlank++;
+  if (firstNonBlank >= n) return 1;
+  const idx = firstNonBlank + Math.floor((n - firstNonBlank - 1) * p);
   return Math.max(1, sorted[idx]);
 }
 
@@ -74,8 +57,6 @@ export interface SynthRepo {
 
 function generatePaths(rand: () => number, count: number): string[] {
   const paths = new Set<string>();
-  // A handful of directory prefixes of varying depth, reused across files, so
-  // the tree looks like a real project rather than a uniform fan-out.
   const prefixes: string[] = [''];
   while (prefixes.length < Math.max(6, Math.ceil(count / 9))) {
     const base = prefixes[Math.floor(rand() * prefixes.length)];
@@ -107,14 +88,11 @@ function generateFile(rand: () => number, lineCount: number, changedFraction: nu
   const spans: number[] = [];
 
   let indent = 0;
-  // Changes come in runs, the way a real edit does.
   let changeRun = 0;
 
   for (let i = 0; i < lineCount; i++) {
     spanStart[i] = spans.length;
 
-    // Indentation as a bounded random walk, which is what gives the overview
-    // its recognisable texture.
     const r = rand();
     if (r < 0.18) indent = Math.min(8, indent + 1);
     else if (r < 0.34) indent = Math.max(0, indent - 1);
@@ -130,18 +108,15 @@ function generateFile(rand: () => number, lineCount: number, changedFraction: nu
     }
 
     if (rand() < 0.12) {
-      // Blank line.
       lineCols[i] = 0;
       continue;
     }
 
     if (rand() < 0.11) {
-      // Whole-line comment.
       const len = 10 + Math.floor(rand() * 50);
       spans.push(packSpan(ind, len, rand() < 0.3 ? Kind.DocComment : Kind.Comment));
       lineCols[i] = ind + len;
     } else {
-      // A line of code: a few tokens separated by single spaces.
       let col = ind;
       const tokens = 2 + Math.floor(rand() * 7);
       for (let t = 0; t < tokens; t++) {
@@ -191,7 +166,6 @@ export function synthRepo(opts: SynthOptions): SynthRepo {
   let totalLines = 0;
 
   for (const path of paths) {
-    // Log-normal line counts: lots of small files, a few very large ones.
     const u = Math.max(1e-6, rand());
     const v = Math.max(1e-6, rand());
     const normal = Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
