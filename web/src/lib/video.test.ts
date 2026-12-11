@@ -1,11 +1,8 @@
-// Run with: npm test
-
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { INTRO_S, MAX_STEP_S, MIN_STEP_S, OUTRO_S, planReplay } from './video.ts';
 
 test('a long history is played in the time asked for, several commits a step', () => {
-  // The ticker's list is newest first: from 999, the oldest, to 0.
   const p = planReplay(999, 0, 60, 60);
   assert.equal(p.start, 999);
   assert.equal(p.targets.at(-1), 0, 'ends on the newest');

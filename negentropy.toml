@@ -6,3 +6,13 @@ library = ["crates/**/src/**", "web/src/**"]
 check = "print"
 match = '^web/src/lib/sources/tauri\.ts: .*console\.log\(message\)'
 reason = "This line is the sink of uiLog, the logger of the frontend, which writes to the webview console and forwards the same line to the terminal."
+
+[[reported]]
+check = "comment"
+match = '^web/src/lib/video\.ts: /\* Encoded from a 2D copy'
+reason = "It records two engine faults that make the 2D copy necessary, and no public bug report was found to link for either of them."
+
+[[reported]]
+check = "comment"
+match = '^web/src/lib/tokens\.css: .*Packages/Color Scheme - Default'
+reason = "Sublime Text ships its default colour schemes only inside the application, so the source of these verbatim values has no public URL to link."

@@ -1,15 +1,3 @@
-// The history replay, rendered to an MP4.
-//
-// Not a recording of the window. The canvas is taken over at the video's
-// size and its clock is held (see canvas/clock.ts), so each frame is drawn at
-// the moment it stands for and waits for whatever it shows to have arrived:
-// the video is smooth however slow the machine is, and a frame never has a
-// placeholder in it that the next one fills.
-//
-// Encoded in the webview with WebCodecs, H.264, which is the hardware encoder
-// on macOS and Windows, and muxed by mediabunny. The file comes out in pieces
-// as it is written (see `VideoSink`), so a minute of 4K never sits in memory.
-
 import {
   BufferTarget,
   CanvasSource,
@@ -22,9 +10,8 @@ import {
 } from 'mediabunny';
 import type { CanvasApp } from '$lib/canvas/app';
 import type { Commit } from '$lib/state/history.svelte';
+import { timing } from './metrics.ts';
 
-/** Frame sizes offered, 16:9. The project is fitted inside with the margin the
- *  fit always leaves, whatever its own shape. */
 export const VIDEO_SIZES = {
   '1080p': [1920, 1080],
   '4K': [3840, 2160],
@@ -33,27 +20,10 @@ export type VideoSize = keyof typeof VIDEO_SIZES;
 
 export const VIDEO_FPS = 60;
 
-/**
- * How well a video is encoded: mediabunny's "high", always as a bitrate.
- *
- * Left to itself, "high" is a fixed quantizer wherever the encoder takes one
- * and a bitrate where it does not. The hardware encoder behind WebView2 on
- * Windows takes one, and there a 45 second 1080p video came out at 430 MB,
- * 76 Mbit/s, against about 6 for the videos written by bitrate. As a bitrate
- * everywhere, a video is about the same size on every machine: some 6 Mbit/s
- * at 1080p and 23 at 4K in H.264, less in VP9 and AV1.
- */
+/* Always a bitrate: WebView2's hardware H.264 encoder takes a quantizer, and a 1080p video came out at
+   76 Mbit/s against about 6 by bitrate. https://mediabunny.dev/api/QualityOptions */
 const QUALITY = new Quality({ quality: 'high', preferBitrate: true });
 
-/**
- * Codecs a video is written in, the first that works on this machine.
- *
- * H.264 first, since everything plays it. It is also the one that can be
- * missing: WebView2 on Windows encodes it only with the system's hardware
- * encoder, which some machines do not have, and the export failed there. VP9
- * and AV1 are encoded in software by every Chromium and go in the same MP4,
- * which browsers, VLC and the Windows player all open.
- */
 export const VIDEO_CODECS = [
   { codec: 'avc', name: 'H.264' },
   { codec: 'vp9', name: 'VP9' },
@@ -63,13 +33,6 @@ export type VideoCodecChoice = (typeof VIDEO_CODECS)[number];
 
 const found = new Map<string, Promise<VideoCodecChoice | null>>();
 
-/**
- * The codec a video of this size can be written in here, or null.
- *
- * Found by encoding two frames, not by asking: an encoder can take a
- * configuration it then fails on at the first frame, which is what asking
- * alone cannot tell apart from one that works. Once per size.
- */
 export function videoCodec(size: VideoSize): Promise<VideoCodecChoice | null> {
   let p = found.get(size);
   if (!p) {
@@ -110,37 +73,21 @@ async function encodes(codec: VideoCodec, width: number, height: number): Promis
   }
 }
 
-/** The first commit, held before anything changes, and the last, held after,
- *  so a video neither starts nor ends in the middle of a movement. */
 export const INTRO_S = 1;
 export const OUTRO_S = 2;
-/** Shortest step: a change's flash takes about half a second to read. */
-export const MIN_STEP_S = 0.5;
-/** Longest step: past this a step is a still, and the video only longer. */
+export const MIN_STEP_S = timing.flash;
 export const MAX_STEP_S = 4;
 
 export interface ReplayPlan {
-  /** The commit shown first, as an index into the ticker's list, newest 0. */
   start: number;
-  /** The commits stepped to, in order, the last one the newest of the range. */
   targets: number[];
   introFrames: number;
   stepFrames: number;
   outroFrames: number;
   frames: number;
-  /** What `frames` comes to, which can be less than was asked for: a short
-   *  history does not stretch to fill a long video. */
   seconds: number;
 }
 
-/**
- * The steps of a replay from commit `from` to commit `to`, oldest first, in
- * about `seconds`.
- *
- * With more commits than fit, each step takes several of them at once, the
- * way a held arrow key jumps, spread evenly over the range. With fewer, each
- * step is longer, up to `MAX_STEP_S`.
- */
 export function planReplay(from: number, to: number, seconds: number, fps = VIDEO_FPS): ReplayPlan {
   const commits = Math.max(0, from - to);
   const body = Math.max(MIN_STEP_S, seconds - INTRO_S - OUTRO_S);
@@ -149,21 +96,14 @@ export function planReplay(from: number, to: number, seconds: number, fps = VIDE
   const targets: number[] = [];
   for (let k = 1; k <= steps; k++) targets.push(from - Math.round((k * commits) / steps));
   const introFrames = Math.round(INTRO_S * fps);
-  // Down, so a video is never longer than was asked for: rounded to the
-  // nearest, 239 steps of a ten minute video came out a second over.
   const stepFrames = Math.max(1, Math.floor(stepS * fps));
   const outroFrames = Math.round(OUTRO_S * fps);
   const frames = introFrames + steps * stepFrames + outroFrames;
   return { start: from, targets, introFrames, stepFrames, outroFrames, frames, seconds: frames / fps };
 }
 
-/** What a replay plays. The history in the app; something made up in a check. */
 export interface ReplaySource {
-  /** Show commit `index`. Resolves once the canvas has been handed the step;
-   *  its animation plays out in the frames drawn after. */
   go(index: number): Promise<void>;
-  /** The line along the bottom of the frame while `index` is shown: what
-   *  is set dim, the date and the id, and what is not, the subject. */
   caption(index: number): { meta: string; subject: string };
 }
 
@@ -173,24 +113,19 @@ export function commitLine(commit: Commit | undefined): { meta: string; subject:
   return { meta: `${day}  ${commit.sha.slice(0, 7)}`, subject: commit.subject };
 }
 
-/** Where the MP4 goes, as the muxer writes it. */
 export interface VideoSink {
   writable: WritableStream<StreamTargetChunk>;
-  /** Finish, or throw away when `keep` is false; where it went, if kept. */
   close(keep: boolean): Promise<string | null>;
 }
 
 export interface ReplayOptions {
   size: VideoSize;
-  /** What to encode with; see `videoCodec`. */
   codec?: VideoCodec;
   fps?: number;
   onProgress?: (done: number, total: number) => void;
   signal?: AbortSignal;
 }
 
-/** Render `plan` from `source` into `sink`. Returns where it went, or null
- *  when it was cancelled. */
 export async function renderReplay(
   app: CanvasApp,
   plan: ReplayPlan,
@@ -206,8 +141,6 @@ export async function renderReplay(
   let output: Output | null = null;
   try {
     output = new Output({
-      // The header at the front, in room kept for it, so the file plays while
-      // it downloads; the frame count it needs is known before the start.
       format: new Mp4OutputFormat({ fastStart: 'reserve' }),
       target: new StreamTarget(sink.writable, { chunked: true, chunkSize: 4 << 20 }),
     });
@@ -227,7 +160,6 @@ export async function renderReplay(
     await output.finalize();
     keep = true;
   } catch (e) {
-    // The encoder stopped and nothing more written: half a video is not one.
     await output?.cancel().catch(() => {});
     if (!(e instanceof DOMException && e.name === 'AbortError')) {
       await sink.close(false);
@@ -257,9 +189,6 @@ export async function playReplay(
       }
     };
 
-    // The first commit, arrived at before the video starts: getting there
-    // from the present is a jump across the whole range, not part of it, so
-    // what it changed is not shown as changed.
     const band = captionHeight(height);
     await source.go(plan.start);
     app.forgetChanges();
@@ -270,7 +199,7 @@ export async function playReplay(
     for (const target of plan.targets) {
       await source.go(target);
       app.setCaption(caption(source.caption(target), width, height));
-      app.captureFit(CAMERA_S, band);
+      app.captureFit(CAMERA_FIT_S, band);
       await shoot(plan.stepFrames);
     }
     await shoot(plan.outroFrames);
@@ -279,18 +208,9 @@ export async function playReplay(
   }
 }
 
-/**
- * The canvas the encoder reads: a 2D copy of the WebGL one, made per frame.
- *
- * Not the WebGL canvas itself, which two of the engines do not hand over
- * intact. Chromium on Windows cannot make a VideoFrame from it at all while
- * the context is `desynchronized` (see renderer/gl.ts), and the export failed
- * there with "Failed to create video frame", whatever the codec or size.
- * WebKitGTK takes one but keeps GL's origin at the bottom, and the video came
- * out mirrored top to bottom. A 2D canvas every engine reads the right way
- * up, and it is what `videoCodec` tries the encoders on as well. The copy is
- * about two milliseconds a frame at 4K.
- */
+/* Encoded from a 2D copy of the WebGL canvas, because Chromium on Windows cannot make a VideoFrame
+   from a desynchronized WebGL canvas ("Failed to create video frame") and WebKitGTK hands it over
+   mirrored top to bottom. The copy takes about two milliseconds a frame at 4K. */
 function copied(
   width: number,
   height: number,
@@ -303,10 +223,8 @@ function copied(
   return { canvas: flat, copy: (from) => g.drawImage(from, 0, 0) };
 }
 
-/** How long the camera takes to fit a step's layout, in the video's time. */
-const CAMERA_S = 0.45;
+const CAMERA_FIT_S = 0.45;
 
-/** A sink that keeps the file in memory: the browser's, and the checks'. */
 export function memorySink(): VideoSink & { bytes(): Uint8Array | null } {
   let buf = new Uint8Array(1 << 20);
   let size = 0;
@@ -336,13 +254,6 @@ export function memorySink(): VideoSink & { bytes(): Uint8Array | null } {
 const captionFont = (height: number) => Math.round(height / 48);
 const captionHeight = (height: number) => Math.round(captionFont(height) * 2.2);
 
-/**
- * The commit line: a band along the bottom of the frame in the theme's
- * colours and fonts, the date, the short id and the subject.
- *
- * Sized from the frame's height, so 4K is not 1080p with a caption a quarter
- * of the size.
- */
 export function caption(
   line: { meta: string; subject: string },
   width: number,
@@ -370,7 +281,6 @@ export function caption(
   const x = pad + g.measureText(line.meta).width + px;
   g.fillStyle = v('--text') || '#dfe3e6';
   let t = line.subject;
-  // Cut to the frame rather than run off it.
   while (t.length > 4 && g.measureText(t).width > width - x - pad) t = `${t.slice(0, -4)}...`;
   g.fillText(t, x, band / 2);
   return c;
