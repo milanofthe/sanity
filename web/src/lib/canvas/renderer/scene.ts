@@ -18,38 +18,32 @@ import {
   type PanelAnim, type Transform,
 } from '$lib/canvas/anim';
 import type { Rect } from '$lib/canvas/layout/treemap';
-import { diffLines, seams, signatures, type Seam, type Signature } from '$lib/canvas/linediff';
+import { signatures, type Signature } from '$lib/canvas/linediff';
 import { languageTint, lodWeights, spanBarHeight } from '$lib/canvas/lod';
 import { familyColours, FAMILY_COUNT, familyOf, familyTints } from '$lib/canvas/language';
-import { flashAt, markStep, recent } from '$lib/canvas/recency';
+import { flashAt } from '$lib/canvas/recency';
 import { NO_RUN, rowRuns } from '$lib/canvas/rowruns';
-import { bandColour, dirColours, lerp, rgb } from '$lib/canvas/colour';
+import { bandColour, dirColours, rgb } from '$lib/canvas/colour';
 import { UiInk, type Palette } from '$lib/theme';
 import { Kind, LineState, spanCol, spanKind, spanLen, type FileData } from '$lib/canvas/data/wire';
 import {
-  columnPitch, columnWidth, COLUMN_GUTTER, textIndent, textOriginX, textOriginY,
+  columnPitch, columnWidth, COLUMN_GUTTER, rowTop, textIndent, textOriginX, textOriginY,
 } from '$lib/canvas/layout/panel';
 import { lineAtRow, visualRowsCached, wrapOffsets } from '$lib/canvas/layout/wrap';
 import { pageSheet, showsAllPages, type DirNode, type FileNode, type Layout, type MediaSize } from '$lib/canvas/layout/tree';
-import { BASELINE_RATIO, GlyphAtlas, type AtlasLevel } from './glyphatlas';
-import { BASE_LEVEL, OverviewTextures, type Slot } from './codetex';
-import { DetailQueue } from './detailqueue';
+import { aggregateState, Changes, type LineChangeAnim } from '$lib/canvas/changes';
+import { BASELINE_RATIO, GlyphAtlas } from './glyphatlas';
+import { BASE_LEVEL, type Slot } from './codetex';
 import { MediaTextures } from './mediatex';
 import { isVector } from './imagedecode';
 import { SpatialGrid } from '$lib/canvas/spatial';
+import { FAR_ENTER, FarView, LIVE, type ViewOpts, type WorldBox, EVERYWHERE } from './far';
+import { Residency, type PendingWrite } from './residency';
+import { LabelLayer } from './labels';
 import {
-  labelAt, MIN_LABELLED, PLATE_PAD, placeLabels, type Placement, type ScreenDir,
-} from '$lib/canvas/dirlabels';
-import { TILE_GUTTER, TileCache, tileWorld } from './tiles';
-import { sharedPool, type RasterLevel, type RasterPool } from './rasterpool';
-import {
-  createProgram, instanceAttribs, quadAttrib, textureBytes, uniforms, unitQuad,
-  InstanceBuffer, type GL,
-} from './gl';
-import {
-  glyphFS, glyphVS, overviewFS, overviewVS, rectFS, rectVS, spanFS, spanVS,
-  imageVS, imageFS,
-} from './shaders';
+  GLYPH_STRIDE, OVERVIEW_STRIDE, Passes, RECT_STRIDE, SPAN_STRIDE, writeRect, type ImageDraw,
+} from './passes';
+import { InstanceBuffer, textureBytes, type GL } from './gl';
 
 /** Supplies the actual characters of a line, only ever asked for lines that
  *  are about to be drawn as readable text. The synthetic repo and the Rust
@@ -105,9 +99,10 @@ export interface SceneFile {
   sig: Signature;
   /** A change being shown, or null. */
   change: LineChangeAnim | null;
-  /** Number of the frame that last drew this panel, so one that is both
+  /** Number of the pass that last drew this panel, so one that is both
    *  animating and in view is drawn once. */
   drawnAt: number;
+  shownAt: number;
   /** Its overview has been written. Until then the panel is drawn without
    *  one: the base is rasterised on a worker while a project opens. */
   ready: boolean;
@@ -118,52 +113,6 @@ export interface SceneFile {
 }
 
 const NO_SLOT: Slot = { classIdx: 0, chunkIdx: 0, layer: 0, texRows: 0, level: BASE_LEVEL, released: true };
-
-interface Arrived {
-  f: SceneFile;
-  w: PendingWrite;
-  slot: Slot;
-  levels: RasterLevel[];
-}
-
-interface PendingWrite {
-  data: FileData;
-  cols: number;
-  rows: Uint32Array;
-  base: Slot | null;
-  detail: Slot | null;
-  left: number;
-}
-
-/**
- * A change in progress on one file: take the old lines away, then put the new
- * ones in.
- *
- * Both halves are needed and they are in different coordinate systems. The
- * removed lines are indices into the version on screen, so they are drawn
- * while that version is still up. The added lines are indices into the version
- * that replaces it, so the content is swapped when the first phase ends and
- * the second phase draws against the new rows.
- */
-interface LineChangeAnim {
-  phase: 'remove' | 'add';
-  /** Seconds into the current phase. */
-  t: number;
-  /** Line indices in the version being replaced. */
-  removedRows: number[];
-  /** Line indices in the version replacing it. */
-  addedRows: number[];
-  /** Where a removal left a gap in the new version, with the edge of the line
-   *  it sits at, so a deletion leaves a trace instead of simply vanishing. */
-  gaps: Seam[];
-  /** The new payload, held until the removal has played. */
-  pending: FileData | null;
-  /** Set when the next version should also warm the panel: a write, not a
-   *  baseline moving. */
-  warm: boolean;
-}
-
-
 
 export interface FrameStats {
   /** Time spent writing overview detail after the frame was drawn. */
@@ -183,85 +132,11 @@ export interface FrameStats {
   tileLevel: number;
 }
 
-/**
- * Bytes of overview detail held per device pixel of the canvas.
- *
- * The budget follows the screen because what needs detail is what is on it:
- * a panel is given the level at which its texels are no denser than its
- * pixels, so at any zoom the detail in use is about as many texels as there
- * are pixels showing code. The factor covers the mip chain, the rounding of
- * each panel to a whole level, and the axis that needs less.
- */
-const DETAIL_BYTES_PER_PIXEL = 64;
-
-/** How a view is drawn; see `drawView`. */
-interface ViewOpts {
-  /** Where to: a tile's framebuffer, or the canvas when null. */
-  target: { fbo: WebGLFramebuffer; w: number; h: number } | null;
-  /** Exactly these files rather than whatever the grid finds in view. */
-  only: Iterable<SceneFile> | null;
-  /** Files to leave out: in a tile, those drawn live over it instead. */
-  skip: ((f: SceneFile) => boolean) | null;
-  /** Directory boxes as well. */
-  dirs: boolean;
-  /** Clear to the background first. */
-  clear: boolean;
-  /** The canvas's own view, which advances and reports the animations. */
-  live: boolean;
-  /** Rendering into a tile: no hover, no exact glyph atlas. */
-  bake: boolean;
-  damage?: WorldBox;
-}
-
-const LIVE: ViewOpts = {
-  target: null, only: null, skip: null, dirs: true, clear: true, live: true, bake: false,
-};
-
-/**
- * Panels in view past which the canvas is drawn from tiles.
- *
- * Measured with the whole project in view: a frame of 1300 panels costs 0.9
- * milliseconds, 10,000 cost 5.3 and 30,000 cost 16. Below a few thousand the
- * live view is cheap and exactly current, and above it the tiles pay. Two
- * numbers, so hovering around one of them does not switch every frame.
- */
-const FAR_ENTER = 4000;
-const FAR_LEAVE = 3000;
-
-/** Time a frame may spend rendering tiles. */
-const TILE_BUDGET_MS = 6;
-
-/** How long a tile rendered without all its detail waits before it is
- *  rendered again, and how many times it is. */
-const TILE_RETRY_MS = 400;
-const TILE_RETRIES = 3;
-
-/** Shortest time between two renders of the rest image for changes inside
- *  it, as opposed to the view moving; see `renderFar`. */
-const REST_MIN_MS = 250;
-
-/** Time a frame at rest may spend making the tiles for its view. */
-const REST_TILE_BUDGET_MS = 4;
-
 const CULL_MARGIN_PX = 64;
-type WorldBox = readonly [number, number, number, number];
-const EVERYWHERE: WorldBox = [-Infinity, -Infinity, Infinity, Infinity];
 
 /** How long the camera has to be still before the view counts as at rest:
  *  the exact glyph atlas, pictures 1:1, and in the far view the rest image. */
 const REST_QUIET_MS = 150;
-
-/** Slots of the label inks, in place of the token kinds the glyph pass
- *  normally colours by; see `writeLabelInk`. */
-const LabelInk = {
-  Text: 0,
-  Faint: 1,
-} as const;
-
-const RECT_STRIDE = 12;
-const OVERVIEW_STRIDE = 11;
-const SPAN_STRIDE = 6;
-const GLYPH_STRIDE = 6;
 
 /**
  * The single hairline used for every separation inside a panel: its border,
@@ -439,45 +314,25 @@ const DIR_BORDER_MIN_PX = 2;
  * characters of panel width is a fair price for that. The status bar carries
  * the exact totals.
  */
+function titleFade(zoom: number): number {
+  const px = metrics.titleHeight * zoom;
+  return Math.min(1, Math.max(0, (px - 5) / 4));
+}
+
 function compactCount(n: number): string {
   if (n < 1000) return String(n);
   if (n < 10000) return `${(n / 1000).toFixed(1)}k`;
   return `${Math.round(n / 1000)}k`;
 }
 
-/**
- * Blend `base` towards `target` by `amount`, keeping base's luminance.
- *
- * Both colours come from the theme, so the result cannot leave the theme's
- * range. Matching the luminance by scaling the target's channels only works
- * when the target is brighter; where it is darker the blend is lifted towards
- * white instead, because scaling up clips and a clipped channel is how the
- * light themes grew a band of fluorescent magenta.
- */
-/**
- * A file's change state as one value: the first line state that is not
- * unchanged, or unchanged if there is none.
- *
- * A file usually has one kind of change in it, and where the changes are is
- * the gutter's job; this is only for the panel-level signal.
- */
-function aggregateState(data: FileData): LineState {
-  for (let i = 0; i < data.lineState.length; i++) {
-    const st = data.lineState[i];
-    if (st !== LineState.Unchanged) return st as LineState;
-  }
-  return LineState.Unchanged;
-}
-
-
-
 export class Scene {
   private gl: GL;
-  private quad: WebGLBuffer;
+  private passes: Passes;
+  readonly residency: Residency;
+  readonly farView: FarView;
+  readonly dirLabels: LabelLayer;
+  readonly changes: Changes<SceneFile>;
 
-  private progRect: WebGLProgram;
-  private progOverview: WebGLProgram;
-  private progImage: WebGLProgram;
   /** Pictures on the GPU, at the resolution the zoom asks for. Absent until a
    *  source that can hand over image bytes is opened. */
   media: MediaTextures | null = null;
@@ -486,13 +341,7 @@ export class Scene {
   private dpr = 1;
   /** Pictures placed this frame, drawn after the panels so they sit on top of
    *  their own background. */
-  private imageDraws: {
-    tex: WebGLTexture; x: number; y: number; w: number; h: number; fade: number;
-    /** Texture it is fading from, and how far in it is. */
-    prev: WebGLTexture | null; mix: number;
-    /** Drawn 1:1 at the texture's own size; see `imageVS`. */
-    exact: boolean; tw: number; th: number;
-  }[] = [];
+  private imageDraws: ImageDraw[] = [];
   /** The camera of the frame being built, for placing pictures on the pixel
    *  grid. */
   private camNow: Camera | null = null;
@@ -505,25 +354,12 @@ export class Scene {
   private cameraStill = false;
   private zoomedAt = 0;
   private zoomStill = false;
-  private progSpan: WebGLProgram;
-  private progGlyph: WebGLProgram;
-  private uRect: Record<string, WebGLUniformLocation | null>;
-  private uOverview: Record<string, WebGLUniformLocation | null>;
-  private uImage: Record<string, WebGLUniformLocation | null>;
-  private uSpan: Record<string, WebGLUniformLocation | null>;
-  private uGlyph: Record<string, WebGLUniformLocation | null>;
 
   private bgRects: InstanceBuffer;
   private fgRects: InstanceBuffer;
   private overviewByChunk = new Map<string, InstanceBuffer>();
   private spans: InstanceBuffer;
   private glyphs: InstanceBuffer;
-  /** The directory labels, drawn over everything in screen space; see
-   *  `drawLabels`. One glyph buffer per size, since each size is its own
-   *  atlas and its own draw. */
-  private labelRects: InstanceBuffer;
-  private labelGlyphs = new Map<number, InstanceBuffer>();
-  private labelCam = new Camera();
 
   /**
    * A line over the bottom of the frame, in screen space and over everything:
@@ -559,57 +395,12 @@ export class Scene {
     const c = this.caption;
     if (!c) return;
     const { gl } = this;
-    const lc = this.labelCam;
-    lc.vw = cam.vw;
-    lc.vh = cam.vh;
-    lc.dpr = cam.dpr;
-    lc.zoom = 1;
-    lc.x = cam.vw / 2;
-    lc.y = cam.vh / 2;
     const h = c.h / cam.dpr;
     // Texel on pixel, along the bottom edge.
-    this.bindScreenTexture(lc, c.tex, c.w, c.h, [0, 0, 1, 1], [0, cam.vh - h, c.w / cam.dpr, h]);
+    this.passes.bindScreenTexture(this.passes.screen(cam), c.tex, c.w, c.h, [0, 0, 1, 1], [0, cam.vh - h, c.w / cam.dpr, h]);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 
-  private bindScreenTexture(
-    cam: Camera,
-    tex: WebGLTexture,
-    texW: number,
-    texH: number,
-    uv: readonly [number, number, number, number],
-    rect: readonly [number, number, number, number],
-  ): void {
-    const { gl } = this;
-    this.useScreenImage(cam, 1);
-    gl.uniform2f(this.uImage.uTexPx, texW, texH);
-    gl.uniform4f(this.uImage.uUv, ...uv);
-    gl.uniform4f(this.uImage.uRect, ...rect);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    quadAttrib(gl, this.progImage, this.quad);
-  }
-
-  private useScreenImage(cam: Camera, exact: number): void {
-    const { gl } = this;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    this.viewW = gl.drawingBufferWidth;
-    this.viewH = gl.drawingBufferHeight;
-    gl.viewport(0, 0, this.viewW, this.viewH);
-    this.setView(cam);
-    gl.useProgram(this.progImage);
-    gl.uniformMatrix3fv(this.uImage.uView, false, this.view);
-    this.pixelUniforms(this.uImage);
-    gl.uniform1i(this.uImage.uTex, 0);
-    gl.uniform2f(this.uImage.uViewport, this.viewW, this.viewH);
-    gl.uniform1f(this.uImage.uExact, exact);
-    gl.uniform1f(this.uImage.uFade, 1);
-  }
-  /** Ink per label slot: see `writeLabelInk`. */
-  private labelInk = new Float32Array(16 * 3);
-  /** What the last frame placed, for what a click lands on. */
-  private placement: Placement = { labels: [], crumb: null };
-  private screenDirs: ScreenDir[] = [];
   /** Hue per directory, as an index into the theme's data hues or -1; see
    *  `branchHues`. */
   private branch = new Map<string, number>();
@@ -618,24 +409,8 @@ export class Scene {
     this.branch = hues;
   }
 
-  textures: OverviewTextures;
   atlas: GlyphAtlas;
 
-  private view = new Float32Array(9);
-  /** The same camera for the passes that round to the pixel grid; see
-   *  `Camera.writePixels`. */
-  private pixels = new Float32Array(6);
-
-  private setView(cam: Camera): void {
-    cam.writeMatrix(this.view);
-    cam.writePixels(this.pixels);
-  }
-
-  private pixelUniforms(u: Record<string, WebGLUniformLocation | null>): void {
-    const p = this.pixels;
-    this.gl.uniform2f(u.uPxScale, p[0], p[1]);
-    this.gl.uniform4f(u.uPxOrigin, p[2], p[3], p[4], p[5]);
-  }
   private kindFlat: Float32Array;
   /**
    * Token colours for the span bars, between the overview's damped palette and
@@ -684,26 +459,16 @@ export class Scene {
    *  go; see `fadeOut`. Not in `files`: a file of the same name can arrive
    *  while one is still leaving. */
   private leaving = new Set<SceneFile>();
-  /** Files with a clock running: a flash, marks fading, or a change playing.
-   *  `advance` walks these instead of every file. */
-  private active = new Set<SceneFile>();
   private nearFiles: number[] = [];
   private nearDirs: number[] = [];
   private frameNo = 0;
-  /** Size of the target being drawn into, in device pixels. */
-  private viewW = 1;
-  private viewH = 1;
+  private passNo = 0;
+  /** Drawing into a tile or the rest image; see `drawView`. */
+  private offscreen = false;
+  /** A panel in the tile or the rest image being drawn lacked the detail it
+   *  needed. */
+  private lacking = false;
 
-  /** The far zoom, cached; see tiles.ts. */
-  private tiles: TileCache;
-  /** Whether the last frame was drawn from tiles, for the hysteresis. */
-  private far = false;
-  /** Tiles in view still missing or out of date, so the loop keeps going. */
-  private tilesPending = false;
-  /** Drawing into a tile; see `drawView`. */
-  private baking = false;
-  /** A panel in the tile being drawn lacked the detail it needed. */
-  private bakeLacking = false;
   /** The tint as last drawn into the tiles. */
   private tintWas = false;
   /** Pictures, which are drawn live over the tiles rather than baked in:
@@ -712,16 +477,6 @@ export class Scene {
   private mediaIdx: number[] = [];
   private nearMedia: number[] = [];
 
-  /** Files holding a detail level, for eviction. */
-  private detailed = new Set<SceneFile>();
-  /** What those detail layers take, in bytes. */
-  private detailBytes = 0;
-  /** Panels this frame found needing a finer level than they hold, with the
-   *  level and how large they are on screen, which decides who goes first. */
-  private wanted = new DetailQueue<SceneFile>();
-  /** Set while there is streaming left to do or a layer was just written,
-   *  so the loop draws another frame. */
-  private streamPending = false;
   /** Whether anything was moving on the last frame drawn; see `moving`. */
   private wasMoving = false;
   /** Path whose header the pointer is over, for the hover highlight. */
@@ -744,9 +499,6 @@ export class Scene {
    *  worth: with it off, glyphs come from the nearest fixed level and are
    *  scaled, which is what text-check compares against. */
   exactGlyphAtlas = true;
-  /** Draw the far zoom from tiles. Off only for the measurement that
-   *  compares the two: far-check draws the same view both ways. */
-  tiled = true;
   /** Colour the overview by language family. Off by default: what the canvas
    *  is for is the shape of a project and what changed in it, and a second
    *  colour scheme on top of the syntax colours is a third thing competing for
@@ -787,8 +539,7 @@ export class Scene {
   setHits(hits: Map<string, number[]>, current: { path: string; line: number } | null): void {
     this.hits = hits;
     this.current = current;
-    this.tiles.invalidateAll();
-    this.damageRest();
+    this.farView.invalidateAll();
   }
 
   /**
@@ -806,8 +557,7 @@ export class Scene {
     const row = f.rows[Math.min(line, Math.max(0, f.data.lineCount - 1))];
     const column = Math.min(g.columns - 1, Math.floor(row / g.linesPerColumn));
     const x = f.node.x + textOriginX + column * columnPitch(g);
-    const y =
-      f.node.y + textOriginY + (row - column * g.linesPerColumn) * metrics.lineHeight;
+    const y = rowTop(f.node.y, g, row, column);
     return [x, y, columnWidth(g), metrics.lineHeight];
   }
 
@@ -815,8 +565,7 @@ export class Scene {
   setSearch(paths: Set<string> | null): void {
     this.matched = paths;
     this.matchedDirs.clear();
-    this.tiles.invalidateAll();
-    this.damageRest();
+    this.farView.invalidateAll();
     if (!paths) return;
     // Every directory on the way to a match, so the boxes around it stay lit.
     for (const path of paths) {
@@ -889,52 +638,41 @@ export class Scene {
    * once frames come at their normal rate; see `CanvasApp.releaseAppear`.
    */
   holdAppear = false;
-  /** True while a change is still playing out on some file. */
-  changing = false;
   stats: FrameStats = {
     visibleFiles: 0, overviewQuads: 0, spanQuads: 0, glyphQuads: 0,
     rectQuads: 0, pxPerLine: 0, cpuMs: 0, streamMs: 0,
     detailWrites: 0, tiles: 0, tileMs: 0, restMs: 0, far: false, tileLevel: 0,
   };
-  private frameTiles = 0;
-  private frameTileMs = 0;
-  private frameRestMs = 0;
-  private frameWrites = 0;
 
   constructor(gl: GL, public layout: Layout, private text: TextSource, private pal: Palette) {
     this.gl = gl;
-    this.quad = unitQuad(gl);
-    this.textures = new OverviewTextures(gl, pal.overview);
+    this.passes = new Passes(gl);
+    this.residency = new Residency(gl, this.files, pal.overview, {
+      changed: () => this.onChange?.(),
+      invalidate: (f) => this.farView.invalidateTiles(f),
+    });
     this.atlas = new GlyphAtlas(gl);
+    this.dirLabels = new LabelLayer(gl, this.passes, this.atlas);
+    this.farView = new FarView(gl, this.passes, {
+      draw: (cam, dt, opts) => this.drawView(cam, dt, opts),
+      lacking: () => this.lacking,
+      streaming: () => this.residency.streaming(),
+      changing: (f) => this.changes.active.has(f),
+      layout: () => this.layout,
+      background: () => this.pal.surface.bg,
+    });
+    this.changes = new Changes(this.files, {
+      write: (f, data) => this.residency.write(f, data, f.detail?.level ?? null, true),
+      invalidate: (f) => this.farView.invalidateTiles(f),
+    });
     this.kindFlat = new Float32Array(pal.token.length * 3);
     this.spanFlat = new Float32Array(pal.token.length * 3);
     this.ovFlat = new Float32Array(pal.token.length * 3);
 
-    this.progRect = createProgram(gl, rectVS, rectFS, 'rect');
-    this.progOverview = createProgram(gl, overviewVS, overviewFS, 'overview');
-    this.progImage = createProgram(gl, imageVS, imageFS, 'image');
-    this.progSpan = createProgram(gl, spanVS, spanFS, 'span');
-    this.progGlyph = createProgram(gl, glyphVS, glyphFS, 'glyph');
-    this.uRect = uniforms(gl, this.progRect, ['uPxScale', 'uPxOrigin', 'uViewport']);
-    this.uOverview = uniforms(gl, this.progOverview, [
-      'uView', 'uTex', 'uTexRows', 'uSharp', 'uLangTint', 'uFamily[0]',
-    ]);
-    this.uImage = uniforms(gl, this.progImage, [
-      'uView', 'uPxScale', 'uPxOrigin', 'uTex', 'uRect', 'uFade', 'uViewport', 'uExact', 'uTexPx',
-      'uUv',
-    ]);
-    this.uSpan = uniforms(gl, this.progSpan, ['uView', 'uKind[0]']);
-    this.uGlyph = uniforms(gl, this.progGlyph, [
-      'uPxScale', 'uPxOrigin', 'uKind[0]', 'uAtlas', 'uCell', 'uGridCols', 'uGridRows',
-      'uPhases', 'uViewport', 'uBoxPx', 'uEmWorld',
-    ]);
-
-    this.tiles = new TileCache(gl);
     this.bgRects = new InstanceBuffer(gl, RECT_STRIDE, 2048);
     this.fgRects = new InstanceBuffer(gl, RECT_STRIDE, 2048);
     this.spans = new InstanceBuffer(gl, SPAN_STRIDE, 65536);
     this.glyphs = new InstanceBuffer(gl, GLYPH_STRIDE, 65536);
-    this.labelRects = new InstanceBuffer(gl, RECT_STRIDE, 256);
 
     this.writeKindFlat();
     this.measureSpread();
@@ -945,22 +683,13 @@ export class Scene {
   }
 
   dispose(): void {
-    const { gl } = this;
     this.onChange = null;
-    for (const p of [this.progRect, this.progOverview, this.progImage, this.progSpan, this.progGlyph]) gl.deleteProgram(p);
-    gl.deleteBuffer(this.quad);
-    for (const b of [
-      this.bgRects, this.fgRects, this.spans, this.glyphs, this.labelRects,
-      ...this.overviewByChunk.values(), ...this.labelGlyphs.values(),
-    ]) b.dispose();
-    this.textures.dispose();
+    this.passes.dispose();
+    for (const b of [this.bgRects, this.fgRects, this.spans, this.glyphs, ...this.overviewByChunk.values()]) b.dispose();
+    this.dirLabels.dispose();
+    this.residency.textures.dispose();
     this.atlas.dispose();
-    this.tiles.dispose();
-    if (this.rest) {
-      gl.deleteTexture(this.rest.tex);
-      gl.deleteFramebuffer(this.rest.fbo);
-      this.rest = null;
-    }
+    this.farView.dispose();
     this.setCaption(null);
     this.media?.dispose();
   }
@@ -1013,10 +742,10 @@ export class Scene {
       // Faded out where it was, holding its texture until it has; see
       // `fadeOut`. A placeholder has nothing to fade.
       if (f.node.stub) {
-        this.dropDetail(f);
+        this.residency.dropDetail(f);
         continue;
       }
-      this.cancelWrite(f);
+      this.residency.cancelWrite(f);
       f.anim = fadeOut(f.node);
       f.change = null;
       f.leaving = true;
@@ -1024,7 +753,7 @@ export class Scene {
     }
     if (gone) {
       for (const f of [...this.animated]) if (!this.files.has(f.node.path)) this.animated.delete(f);
-      for (const f of [...this.active]) if (!this.files.has(f.node.path)) this.active.delete(f);
+      for (const f of [...this.changes.active]) if (!this.files.has(f.node.path)) this.changes.active.delete(f);
     }
 
     const rewrite: string[] = [];
@@ -1088,8 +817,7 @@ export class Scene {
     files.forEach((n, i) => { if (n.media) this.mediaIdx.push(i); });
     this.mediaGrid = new SpatialGrid(this.mediaIdx.map((i) => files[i]));
     // Every position may have moved.
-    this.tiles.clear();
-    this.damageRest();
+    this.farView.clear();
   }
 
   /** Put a file in the map and where the grid's answers find it. */
@@ -1097,17 +825,13 @@ export class Scene {
     const existing = this.files.get(path);
     if (existing) {
       this.animated.delete(existing);
-      this.active.delete(existing);
+      this.changes.active.delete(existing);
     }
     this.files.set(path, file);
     const i = this.nodeIndex.get(path);
     if (i !== undefined) this.byNode[i] = file;
     if (file.anim) this.animated.add(file);
-    const delay = this.toMark.get(path);
-    if (delay !== undefined) {
-      this.toMark.delete(path);
-      this.markAdded(file, delay);
-    }
+    this.changes.arrive(path, file);
   }
 
   /** Half the layout's diagonal, which the appearance stagger is spread over. */
@@ -1204,7 +928,7 @@ export class Scene {
     this.spanFlat = new Float32Array(pal.token.length * 3);
     this.ovFlat = new Float32Array(pal.token.length * 3);
     this.writeKindFlat();
-    this.textures.setColors(pal.overview);
+    this.residency.textures.setColors(pal.overview);
     for (const f of this.files.values()) {
       if (f.node.stub) continue;
       // Every overview again, on the workers when there are some: a theme
@@ -1212,10 +936,9 @@ export class Scene {
       // for half a minute. Each panel keeps its old colours until its new
       // ones are in.
       const w = f.writing;
-      this.write(f, w?.data ?? f.data, (w?.detail ?? f.detail)?.level ?? null, true);
+      this.residency.write(f, w?.data ?? f.data, (w?.detail ?? f.detail)?.level ?? null, true);
     }
-    this.tiles.invalidateAll();
-    this.damageRest();
+    this.farView.invalidateAll();
   }
 
   addFile(node: FileNode, data: FileData): void {
@@ -1233,6 +956,7 @@ export class Scene {
         sig: signatures(data.lineCount, data.lineCols, data.spanStart, data.spans),
         change: null,
         drawnAt: -1,
+        shownAt: -1,
         ready: true,
         waited: 0,
         writing: null,
@@ -1248,188 +972,29 @@ export class Scene {
       sig: signatures(data.lineCount, data.lineCols, data.spanStart, data.spans),
       change: null,
       drawnAt: -1,
+      shownAt: -1,
       waited: 0,
       writing: null,
     };
     this.add(node.path, f);
-    this.write(f, data, null, true);
+    this.residency.write(f, data, null, true);
   }
-
-  /**
-   * Put a version of a file's overview on screen: `data` at the panel's
-   * column width, into the base and, when `detail` is a level, a finer layer.
-   *
-   * Rasterised on the workers where there are some, into layers of its own,
-   * and swapped in whole when the last of them is back: until then the panel
-   * keeps drawing the version it had, rows, layers and lines together. A
-   * newer write supersedes one still out, which gives its layers back.
-   */
-  private write(f: SceneFile, data: FileData, detail: number | null, base: boolean): void {
-    this.cancelWrite(f);
-    if (data !== f.data) f.sig = signatures(data.lineCount, data.lineCols, data.spanStart, data.spans);
-    if (f.node.stub) {
-      this.show(f, data, f.rows);
-      return;
-    }
-    const cols = f.node.geom.cols;
-    const rows = wrapOffsets(data.lineCols, cols);
-    const total = rows[data.lineCount];
-    const w: PendingWrite = { data, cols, rows, base: null, detail: null, left: 0 };
-    if (base) {
-      w.base = this.textures.allocate(total, BASE_LEVEL);
-      w.left++;
-      this.baseWrites++;
-    }
-    if (detail !== null) {
-      w.detail = this.textures.allocate(total, detail);
-      this.detailBytes += this.textures.slotBytes(w.detail);
-      w.left++;
-      if (!base) this.detailWrites++;
-    }
-    f.writing = w;
-    for (const slot of [w.base, w.detail]) {
-      if (!slot) continue;
-      if (this.pool) {
-        this.textures.rasterAsync(this.pool, slot, data, cols, rows, (levels) => {
-          this.arrived.push({ f, w, slot, levels });
-          this.onChange?.();
-        });
-      } else {
-        this.textures.write(slot, data, cols, rows);
-        if (--w.left === 0) this.landed(f, w);
-      }
-    }
-  }
-
-  /** A new frame's budget, spent first on what the workers sent back. */
-  startWrites(): void {
-    this.writeLeft = UPLOAD_BUDGET_MS;
-    this.uploadArrived();
-  }
-
-  /** What is left of this frame's budget, for the caller handing over files. */
-  writeBudget(): number {
-    return this.writeLeft;
-  }
-
-  spendWrites(ms: number): void {
-    this.writeLeft -= ms;
-  }
-
-  private uploadArrived(): void {
-    const t0 = performance.now();
-    const q = this.arrived;
-    let i = 0;
-    while (i < q.length && performance.now() - t0 < this.writeLeft) {
-      const a = q[i];
-      const l = a.levels.pop();
-      if (l && !a.slot.released) this.textures.upload(a.slot, l.level, l.w, l.h, l.data);
-      if (l && a.levels.length > 0) continue;
-      i++;
-      if (!a.slot.released && --a.w.left === 0) this.landed(a.f, a.w);
-    }
-    q.splice(0, i);
-    this.writeLeft -= performance.now() - t0;
-  }
-
-  private arrived: Arrived[] = [];
-  private writeLeft = UPLOAD_BUDGET_MS;
-
-  private landed(f: SceneFile, w: PendingWrite): void {
-    this.settleWrite(w);
-    f.writing = null;
-    if (this.files.get(f.node.path) !== f || f.node.stub) {
-      this.releaseWrite(w);
-      return;
-    }
-    if (w.cols !== f.node.geom.cols) {
-      this.releaseWrite(w);
-      this.write(f, w.data, w.detail?.level ?? null, w.base !== null);
-      return;
-    }
-    if (w.base) {
-      this.textures.release(f.slot);
-      f.slot = w.base;
-      f.wroteRows = w.rows[w.data.lineCount];
-      f.wroteCols = w.cols;
-      if (!w.detail) this.dropDetail(f);
-    }
-    if (w.detail) {
-      this.dropDetail(f);
-      f.detail = w.detail;
-      this.detailed.add(f);
-    }
-    this.show(f, w.data, w.rows);
-    f.ready = true;
-    if (w.base) this.invalidateTiles(f);
-    this.onChange?.();
-  }
-
-  private show(f: SceneFile, data: FileData, rows: Uint32Array): void {
-    f.data = data;
-    f.state = aggregateState(data);
-    f.family = familyOf(data.langId);
-    f.rows = rows;
-  }
-
-  private cancelWrite(f: SceneFile): void {
-    const w = f.writing;
-    if (!w) return;
-    f.writing = null;
-    this.settleWrite(w);
-    this.releaseWrite(w);
-  }
-
-  private settleWrite(w: PendingWrite): void {
-    if (w.base) this.baseWrites--;
-    else if (w.detail) this.detailWrites--;
-  }
-
-  private releaseWrite(w: PendingWrite): void {
-    if (w.base) this.textures.release(w.base);
-    if (w.detail) {
-      this.detailBytes -= this.textures.slotBytes(w.detail);
-      this.textures.release(w.detail);
-    }
-  }
-
-  private baseWrites = 0;
-  private detailWrites = 0;
-
-  /** Rasterises the base overviews of a project being opened; see
-   *  rasterpool.ts. Null where workers are not available. */
-  private pool: RasterPool | null = sharedPool();
 
   /** Called when something arrived that changes the picture, so the frame
    *  loop, which parks when nothing moves, draws again. */
   onChange: (() => void) | null = null;
 
-  /** The workers have as much as they can use; hand over more later. */
-  rasterSaturated(): boolean {
-    return this.pool?.saturated ?? false;
-  }
-
   /** Detail this view asked for and has not got yet: overview levels still
    *  to be written, or tiles still to be made. */
   detailPending(): boolean {
-    return this.streaming() || this.tilesPending;
-  }
-
-  private streaming(): boolean {
-    return this.streamPending || this.detailWrites > 0;
+    return this.residency.streaming() || this.farView.tilesPending;
   }
 
   gpuBytes(): number {
-    const r = this.rest;
     const c = this.caption;
-    return this.textures.stats().bytes + this.tiles.bytes() + this.atlas.bytes()
-      + (r ? textureBytes(r.w, r.h, false) : 0) + (c ? textureBytes(c.w, c.h, false) : 0)
+    return this.residency.textures.stats().bytes + this.farView.bytes() + this.atlas.bytes()
+      + (c ? textureBytes(c.w, c.h, false) : 0)
       + (this.media?.stats().bytes ?? 0);
-  }
-
-  /** Overviews still out on a worker, other than detail streaming in. */
-  rasterBusy(): boolean {
-    return this.baseWrites > 0;
   }
 
   /**
@@ -1446,109 +1011,7 @@ export class Scene {
       return;
     }
     f.node = node;
-    this.write(f, data, f.detail?.level ?? null, true);
-  }
-
-  /**
-   * Called when the watcher reports a file changed on disk.
-   *
-   * `warm` is false when the change came from the baseline moving rather than
-   * from someone writing the file: a commit turns every panel cold at once,
-   * and flashing two hundred of them would say the opposite of what happened.
-   */
-  touch(path: string, data?: FileData, warm = true, delay = 0): void {
-    const f = this.files.get(path);
-    if (!f) return;
-    this.active.add(f);
-    if (!data) {
-      if (warm) this.warmUp(f, delay);
-      return;
-    }
-
-    // A change already playing is finished first, so the diff is against what
-    // the file will actually be showing rather than against a version that is
-    // on its way out. Two saves in quick succession are two changes, not a
-    // tangle.
-    if (f.change?.pending) this.write(f, f.change.pending, f.detail?.level ?? null, true);
-    f.change = null;
-
-    const next = signatures(data.lineCount, data.lineCols, data.spanStart, data.spans);
-    const diff = diffLines(f.sig, next);
-
-    // Nothing to play: identical content, or so much of it changed that
-    // animating each line individually would say less than replacing the
-    // panel. A checkout is the second case.
-    if (diff.wholesale || (diff.removed.length === 0 && diff.added.length === 0)) {
-      this.write(f, data, f.detail?.level ?? null, true);
-      if (warm) this.warmUp(f, delay);
-      return;
-    }
-
-    // The new content waits until the removal has played. Until then the panel
-    // keeps showing the version the removed lines belong to.
-    f.change = {
-      phase: 'remove',
-      // Negative while it waits its turn in a batch; nothing is drawn of it
-      // until it reaches zero.
-      t: -delay,
-      removedRows: diff.removed,
-      addedRows: diff.added,
-      gaps: seams(diff, f.data.lineCount, data.lineCount),
-      pending: data,
-      warm,
-    };
-    // The clock starts now rather than when the content lands: the file was
-    // written now.
-    if (warm) this.warmUp(f, delay);
-  }
-
-  /** Start a file's change clock, `delay` seconds from now. */
-  private warmUp(f: SceneFile, delay: number): void {
-    f.since = -delay;
-    f.shownMark = delay > 0 ? 0 : 1;
-  }
-
-  /**
-   * Advance a change by `dt`, swapping the content when the removal is done.
-   *
-   * Returns true while there is still something to draw, so the frame loop
-   * knows the picture is changing on its own.
-   */
-  private advanceChange(f: SceneFile, dt: number): boolean {
-    const ch = f.change;
-    if (!ch) return false;
-    ch.t += dt;
-    if (ch.phase === 'remove') {
-      if (ch.t < timing.changeOut) return true;
-      // The old lines are gone; now the new ones arrive, once their overview
-      // is written, so the panel never shows them over the old one.
-      if (ch.pending && f.data !== ch.pending && f.writing?.data !== ch.pending) {
-        this.write(f, ch.pending, f.detail?.level ?? null, true);
-      }
-      if (ch.pending && f.data !== ch.pending) return true;
-      ch.pending = null;
-      ch.phase = 'add';
-      ch.t = 0;
-      return true;
-    }
-    if (ch.t >= timing.changeIn) {
-      // The marks stay after the animation, so a save is still visible a
-      // moment later. They fade with the panel's heat, which is what keeps the
-      // canvas from filling up with everything ever touched.
-      const state = f.data.lineState;
-      for (const line of ch.addedRows) {
-        if (line < state.length) state[line] = LineState.Added;
-      }
-      for (const { line, side } of ch.gaps) {
-        if (line < state.length && state[line] === LineState.Unchanged) {
-          state[line] = side === 'above' ? LineState.GapAbove : LineState.GapBelow;
-        }
-      }
-      f.state = aggregateState(f.data);
-      f.change = null;
-      return false;
-    }
-    return true;
+    this.residency.write(f, data, f.detail?.level ?? null, true);
   }
 
   /**
@@ -1590,132 +1053,6 @@ export class Scene {
   }
 
   /**
-   * Mark files that have just appeared: every line new, and glowing.
-   *
-   * A file an agent created is the most informative thing on the canvas and
-   * used to be the least visible: it arrived with the same neutral border as
-   * code nobody has touched in a year, because the glow is set when a change
-   * is applied and a new panel has no change to apply. Marking every line as
-   * added says what happened, and it fades with the heat like any other
-   * change rather than standing forever.
-   */
-  markCreated(paths: Iterable<string>, delays?: Map<string, number>): void {
-    for (const path of paths) {
-      const f = this.files.get(path);
-      const delay = delays?.get(path) ?? 0;
-      // Not here yet, which after a relayout is the usual case: a new panel
-      // is added when its texture is written, over the frames that follow.
-      // Marking only what was already here marked nothing, and a created
-      // file arrived with no sign at all.
-      if (f) this.markAdded(f, delay);
-      else this.toMark.set(path, delay);
-    }
-  }
-
-  /** Created files whose panels have not arrived yet, with their delays;
-   *  see `markCreated`. */
-  private toMark = new Map<string, number>();
-
-  /**
-   * Every file shown as what it is, with nothing marked as having changed:
-   * changes still playing finished at once, flashes and marks gone, created
-   * files not marked when they arrive.
-   *
-   * For a video, which reaches its first commit in one jump across the whole
-   * range. That jump changes nearly every file, and played like any other
-   * step the video opened with all of it lit up as new.
-   */
-  forgetChanges(): void {
-    for (const f of this.active) {
-      if (f.change?.pending) {
-        f.change.pending.lineState.fill(LineState.Unchanged);
-        this.write(f, f.change.pending, f.detail?.level ?? null, true);
-      }
-      f.change = null;
-      f.since = Infinity;
-      f.shownMark = 0;
-      f.data.lineState.fill(LineState.Unchanged);
-      f.state = LineState.Unchanged;
-      this.invalidateTiles(f);
-    }
-    this.active.clear();
-    this.toMark.clear();
-    this.changing = false;
-  }
-
-  private markAdded(f: SceneFile, delay = 0): void {
-    this.active.add(f);
-    this.warmUp(f, delay);
-    f.data.lineState.fill(LineState.Added);
-    f.state = LineState.Added;
-  }
-
-  changedCount(): number {
-    let n = this.toMark.size;
-    for (const f of this.files.values()) if (f.state !== LineState.Unchanged) n++;
-    return n;
-  }
-
-  /** Files still inside their change window, flash or marks. */
-  recentCount(): number {
-    let n = this.toMark.size;
-    for (const f of this.files.values()) if (recent(f.since)) n++;
-    return n;
-  }
-
-  private pushRect(
-    b: InstanceBuffer, x: number, y: number, w: number, h: number,
-    fill: number, fillA: number, border: number, borderPx: number,
-  ): void {
-    const tf = this.tf;
-    // Something faded all the way out is not drawn at all. Its border would
-    // otherwise be drawn in the canvas colour below, which is not what is
-    // behind a panel inside a directory: every panel waiting to arrive showed
-    // as a dark outline on its directory's fill.
-    if (tf.alpha < 1 / 255) return;
-    const o = b.alloc();
-    const d = b.data;
-    d[o] = x * tf.scale + tf.bx;
-    d[o + 1] = y * tf.scale + tf.by;
-    d[o + 2] = w * tf.scale;
-    d[o + 3] = h * tf.scale;
-    // Unpacked in place. `rgb` returns a tuple, and two of those per
-    // rectangle is several thousand arrays a frame for the collector.
-    d[o + 4] = ((fill >> 16) & 0xff) / 255;
-    d[o + 5] = ((fill >> 8) & 0xff) / 255;
-    d[o + 6] = (fill & 0xff) / 255;
-    d[o + 7] = fillA * tf.alpha;
-    // A border has no alpha of its own in the instance data, so a transform
-    // that fades something out has to fade the border by blending it into the
-    // background instead. Without this a dimmed panel kept its bright outline,
-    // and a search that dimmed nine hundred panels still showed nine hundred
-    // frames at full strength: the grid, not the matches, was what you saw.
-    const edge = tf.alpha < 1 ? lerp(border, this.pal.surface.bg, 1 - tf.alpha) : border;
-    // The border width is in device pixels, so it is the one thing that must
-    // not scale: a hairline is a hairline at every zoom, and that is what
-    // keeps it from shimmering.
-    d[o + 8] = ((edge >> 16) & 0xff) / 255;
-    d[o + 9] = ((edge >> 8) & 0xff) / 255;
-    d[o + 10] = (edge & 0xff) / 255;
-    d[o + 11] = borderPx;
-  }
-
-  private drawRects(b: InstanceBuffer): void {
-    if (b.count === 0) return;
-    const { gl } = this;
-    gl.useProgram(this.progRect);
-    this.pixelUniforms(this.uRect);
-    gl.uniform2f(this.uRect.uViewport, this.viewW, this.viewH);
-    b.upload();
-    quadAttrib(gl, this.progRect, this.quad);
-    gl.bindBuffer(gl.ARRAY_BUFFER, b.buf);
-    instanceAttribs(gl, this.progRect, RECT_STRIDE, [
-      ['aRect', 4, 0], ['aFill', 4, 4], ['aBorder', 4, 8],
-    ]);
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, b.count);
-  }
-
-  /**
    * Advance everything that moves on its own, and say what it costs.
    *
    * Apart from `render` because the two questions are different: this one is
@@ -1730,62 +1067,7 @@ export class Scene {
    * something is still in flight and the loop has to keep asking.
    */
   advance(dt: number): { redraw: boolean; ticking: boolean } {
-    let redraw = false;
-    let ticking = false;
-    let changing = false;
-    for (const f of this.active) {
-      // Gated on the clock existing at all, not on it being inside the
-      // window: a file whose window has passed still has marks to clear, and
-      // gating on the window meant it only ever got cleared by the one tick
-      // that happened to cross the boundary. Anything that set the clock
-      // another way kept its marks for good.
-      if (f.since !== Infinity) {
-        const wasFlash = flashAt(f.since);
-        f.since += dt;
-        // The flash is an animation: while it lasts, every frame differs.
-        if (wasFlash > 0 || flashAt(f.since) > 0) redraw = true;
-        // The marks sit still and then ramp out, so they are drawn in steps
-        // and cost a frame only when a step is crossed.
-        const step = markStep(f.since);
-        if (step !== f.shownMark) {
-          f.shownMark = step;
-          redraw = true;
-        }
-        if (recent(f.since)) {
-          ticking = true;
-        } else if (f.state !== LineState.Unchanged && !f.change) {
-          // The window is over, so the marks go. Without this a file touched
-          // an hour ago lights up its old lines the moment it is touched
-          // again, as if they had just changed.
-          f.data.lineState.fill(LineState.Unchanged);
-          f.state = LineState.Unchanged;
-          f.since = Infinity;
-          redraw = true;
-        }
-      }
-      if (f.change) {
-        // A change plays out over a fraction of a second and every frame of it
-        // is different, so it both ticks and redraws.
-        if (this.advanceChange(f, dt)) {
-          ticking = true;
-          changing = true;
-        }
-        redraw = true;
-      }
-      // Nothing left to run: the window is over, or the marks were cleared.
-      // A touch puts it back. Deleting the current entry while iterating a
-      // Set is defined: the iteration carries on with the next one.
-      if (!f.change && (f.since === Infinity || !recent(f.since))) {
-        this.active.delete(f);
-        // It was drawn live over the tiles while it ran; they have to show
-        // how it ended.
-        this.invalidateTiles(f);
-      }
-    }
-    // Reported apart from the glow, which also ticks but for ninety seconds:
-    // `settling` means a motion is in progress, and something waiting for the
-    // canvas to come to rest must not wait for a fade.
-    this.changing = changing;
+    let { redraw, ticking } = this.changes.advance(dt);
     // Stopped, but not drawn at rest yet: kept going until the view has been
     // still for long enough, and then drawn once more, sharp, without anyone
     // having to move the camera again.
@@ -1794,7 +1076,8 @@ export class Scene {
       if (clock.now() - this.movedAt >= REST_QUIET_MS) redraw = true;
     }
     if (
-      this.animating || this.streamPending || this.tilesPending || this.glyphsPending || this.arrived.length > 0
+      this.animating || this.residency.streamPending || this.farView.tilesPending || this.glyphsPending
+      || this.residency.arrived.length > 0
       || this.media?.fading()
     ) {
       ticking = true;
@@ -1804,8 +1087,15 @@ export class Scene {
     return { redraw, ticking };
   }
 
+  private pushRect(
+    b: InstanceBuffer, x: number, y: number, w: number, h: number,
+    fill: number, fillA: number, border: number, borderPx: number,
+  ): void {
+    writeRect(b, this.tf, this.pal.surface.bg, x, y, w, h, fill, fillA, border, borderPx);
+  }
+
   render(cam: Camera, dt: number): void {
-    this.uploadArrived();
+    this.residency.uploadArrived();
     const t0 = performance.now();
     this.glyphsPending = false;
     // The clock eviction order is measured in, and the device ratio the
@@ -1833,35 +1123,35 @@ export class Scene {
     this.camNow = cam;
     this.dpr = cam.dpr;
     // Asked for by a view that is no longer on screen.
-    if (moving) this.wanted.clear();
+    if (moving) this.residency.wanted.clear();
     if (this.labels !== this.labelsWas) {
       this.labelsWas = this.labels;
-      this.tiles.invalidateAll();
-      this.damageRest();
+      this.farView.invalidateAll();
     }
     if (this.tintLanguages !== this.tintWas) {
       this.tintWas = this.tintLanguages;
-      this.tiles.invalidateAll();
-      this.damageRest();
+      this.farView.invalidateAll();
     }
 
     let visibleFiles: number;
     let overviewQuads = 0;
     let rectQuads = 0;
-    this.frameTiles = 0;
-    this.frameTileMs = 0;
-    this.frameRestMs = 0;
-    this.frameWrites = 0;
-    if (this.farView(cam)) {
-      visibleFiles = this.renderFar(cam, dt);
+    this.farView.frameTiles = 0;
+    this.farView.frameTileMs = 0;
+    this.farView.frameRestMs = 0;
+    this.residency.frameWrites = 0;
+    const frame = ++this.frameNo;
+    const sliding = this.animated.size > 0 || this.dirAnims.size > 0 || this.leaving.size > 0;
+    if (this.farView.use(cam, sliding)) {
+      visibleFiles = this.farView.render(cam, dt, this.liveOver(cam), this.cameraStill, frame);
     } else {
-      this.tilesPending = false;
+      this.farView.tilesPending = false;
       visibleFiles = this.drawView(cam, dt, LIVE);
       for (const b of this.overviewByChunk.values()) overviewQuads += b.count;
       rectQuads = this.bgRects.count + this.fgRects.count;
     }
     if (this.labels) this.drawLabels(cam);
-    else this.placement = { labels: [], crumb: null };
+    else this.dirLabels.placement = { labels: [], crumb: null };
     this.drawCaption(cam);
 
     this.stats = {
@@ -1874,18 +1164,42 @@ export class Scene {
       cpuMs: performance.now() - t0,
       streamMs: 0,
       detailWrites: 0,
-      tiles: this.frameTiles,
-      tileMs: this.frameTileMs,
-      restMs: this.frameRestMs,
-      far: this.far,
-      tileLevel: this.tileLevel(cam),
+      tiles: this.farView.frameTiles,
+      tileMs: this.farView.frameTileMs,
+      restMs: this.farView.frameRestMs,
+      far: this.farView.far,
+      tileLevel: this.farView.tileLevel(cam),
     };
     // After the frame is drawn and measured: what it writes shows next frame.
     const ts = performance.now();
-    this.stream(this.frameNo);
+    this.residency.stream(frame);
     this.stats.streamMs = performance.now() - ts;
-    this.stats.detailWrites = this.frameWrites;
-    this.writeLeft = UPLOAD_BUDGET_MS;
+    this.stats.detailWrites = this.residency.frameWrites;
+    this.residency.writeLeft = UPLOAD_BUDGET_MS;
+  }
+
+  private drawLabels(cam: Camera): void {
+    this.dirLabels.draw(cam, this.pal, {
+      dirs: this.layout.dirs, grid: this.dirGrid, near: this.nearDirs, shown: this.shownDirs,
+      anims: this.dirAnims, index: this.dirIndex, branch: this.branch, matched: this.matched,
+      matchedDirs: this.matchedDirs, dim: SEARCH_DIM,
+    });
+  }
+
+  private liveOver(cam: Camera): Set<SceneFile> {
+    // Drawn live over the tiles or the rest image: what is changing, the
+    // panel under the pointer, and the pictures.
+    const [lx0, ly0, lx1, ly1] = cam.visibleRect(0);
+    const live = new Set<SceneFile>(this.changes.active);
+    if (this.hoveredPath) {
+      const h = this.files.get(this.hoveredPath);
+      if (h) live.add(h);
+    }
+    for (const i of this.mediaGrid.near(lx0, ly0, lx1, ly1, this.nearMedia)) {
+      const f = this.byNode[this.mediaIdx[i]];
+      if (f) live.add(f);
+    }
+    return live;
   }
 
   /**
@@ -1901,7 +1215,8 @@ export class Scene {
     // it, and no exact pictures, which are not in tiles anyway.
     const stillWas = this.cameraStill;
     if (opts.bake) this.cameraStill = false;
-    this.baking = opts.bake;
+    this.offscreen = opts.target !== null;
+    this.lacking = false;
     this.measureInk(cam.zoom, cam.dpr);
 
     // A partition of one across the three representations; see lod.ts for why
@@ -1912,7 +1227,7 @@ export class Scene {
     const spanFade = w.spans;
     const glyphFade = w.glyphs;
 
-    this.setView(cam);
+    this.passes.setView(cam);
     const [vx0, vy0, vx1, vy1] = this.cullBox(cam, opts.damage ?? EVERYWHERE);
     this.viewRect = [vx0, vy0, vx1, vy1];
 
@@ -1969,10 +1284,10 @@ export class Scene {
     }
     this.tf = IDENTITY;
 
-    const frame = ++this.frameNo;
+    const pass = ++this.passNo;
     let visibleFiles = 0;
     const draw = (f: SceneFile): void => {
-      if (f.drawnAt === frame) return;
+      if (f.drawnAt === pass) return;
       if (opts.skip?.(f)) return;
       const n = f.node;
 
@@ -1986,7 +1301,8 @@ export class Scene {
       // settle in as an empty frame and have its contents pop in after, a
       // few frames or, while a large folder was being read, seconds later.
       if (!f.ready) {
-        f.drawnAt = frame;
+        f.drawnAt = pass;
+        f.shownAt = this.frameNo;
         return;
       }
       if (f.anim) {
@@ -2018,7 +1334,8 @@ export class Scene {
       }
       // Marked before culling: advancing the animation twice in one frame,
       // once from each list, would run it at double speed.
-      f.drawnAt = frame;
+      f.drawnAt = pass;
+      f.shownAt = this.frameNo;
       if (this.tf.alpha >= 1 / 255 && !this.announced.has(f)) {
         this.announce(f);
         if (f.anim && f.anim.a0 === 0 && !f.anim.out) {
@@ -2085,22 +1402,23 @@ export class Scene {
     if (opts.live) {
       for (const f of this.leaving) {
         if (f.anim) continue;
-        this.textures.release(f.slot);
-        this.dropDetail(f);
+        this.residency.textures.release(f.slot);
+        this.residency.dropDetail(f);
         this.leaving.delete(f);
       }
     }
     this.tf = IDENTITY;
     if (opts.live) this.animating = stillAnimating;
     this.cameraStill = stillWas;
-    this.baking = false;
+    this.offscreen = false;
 
     // Draw.
     const target = opts.target;
-    this.viewW = target ? target.w : gl.drawingBufferWidth;
-    this.viewH = target ? target.h : gl.drawingBufferHeight;
+    const passes = this.passes;
+    passes.viewW = target ? target.w : gl.drawingBufferWidth;
+    passes.viewH = target ? target.h : gl.drawingBufferHeight;
     gl.bindFramebuffer(gl.FRAMEBUFFER, target ? target.fbo : null);
-    gl.viewport(0, 0, this.viewW, this.viewH);
+    gl.viewport(0, 0, passes.viewW, passes.viewH);
     if (opts.damage) {
       gl.enable(gl.SCISSOR_TEST);
       gl.scissor(...this.scissorBox(cam, opts.damage));
@@ -2111,13 +1429,13 @@ export class Scene {
       gl.clear(gl.COLOR_BUFFER_BIT);
     }
 
-    this.drawRects(this.bgRects);
-    this.drawOverview();
-    this.drawImages();
+    passes.drawRects(this.bgRects);
+    passes.drawOverview(this.overviewByChunk, this.residency.textures, this.sharpen, this.langTint, this.familyFlat);
+    passes.drawImages(this.imageDraws);
     this.writeSpanFlat(glyphFade, spanBarHeight(pxPerLine));
-    this.drawSpans();
+    passes.drawSpans(this.spans, this.spanFlat);
     this.drawGlyphs(pxPerLine, cam.dpr);
-    this.drawRects(this.fgRects);
+    passes.drawRects(this.fgRects);
 
     if (opts.damage) gl.disable(gl.SCISSOR_TEST);
     if (target) gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -2134,8 +1452,8 @@ export class Scene {
   }
 
   private scissorBox(cam: Camera, damage: WorldBox): [number, number, number, number] {
-    const w = this.viewW;
-    const h = this.viewH;
+    const w = this.passes.viewW;
+    const h = this.passes.viewH;
     const kx = w / cam.vw;
     const ky = h / cam.vh;
     const x0 = Math.max(0, Math.floor(w / 2 + ((damage[0] - cam.x) * cam.zoom - CULL_MARGIN_PX) * kx));
@@ -2292,9 +1610,8 @@ export class Scene {
    */
   private pushHeader(f: SceneFile, zoom: number, hovered: boolean): void {
     const n = f.node;
-    const px = metrics.titleHeight * zoom;
     // Below this the glyphs are noise and the bar alone reads as a header.
-    const fade = Math.min(1, Math.max(0, (px - 5) / 4));
+    const fade = titleFade(zoom);
 
     this.pushRect(
       this.bgRects, n.x, n.y, n.w, metrics.titleHeight,
@@ -2488,7 +1805,7 @@ export class Scene {
     let pxH = 0;
     if (still && cam) {
       // The numbers the shader rounds; see `Camera.writePixels`.
-      const [sx, sy, , , rx, ry] = this.pixels;
+      const [sx, sy, , , rx, ry] = this.passes.pixels;
       pxW = Math.round(rx + (x + w) * sx) - Math.round(rx + x * sx);
       pxH = Math.round(ry + y * sy) - Math.round(ry + (y + h) * sy);
     }
@@ -2532,38 +1849,6 @@ export class Scene {
     }
   }
 
-  /** One draw call per picture; see shaders.ts for why it is not instanced. */
-  private drawImages(): void {
-    const { gl } = this;
-    if (this.imageDraws.length === 0) return;
-    gl.useProgram(this.progImage);
-    gl.uniformMatrix3fv(this.uImage.uView, false, this.view);
-    this.pixelUniforms(this.uImage);
-    gl.uniform1i(this.uImage.uTex, 0);
-    gl.activeTexture(gl.TEXTURE0);
-    quadAttrib(gl, this.progImage, this.quad);
-    gl.uniform2f(this.uImage.uViewport, this.viewW, this.viewH);
-    gl.uniform4f(this.uImage.uUv, 0, 0, 1, 1);
-    for (const d of this.imageDraws) {
-      gl.uniform4f(this.uImage.uRect, d.x, d.y, d.w, d.h);
-      // What it is fading from, underneath and scaled to the rect, then the
-      // new texture over it at the fade's strength.
-      if (d.prev && d.mix < 1) {
-        gl.bindTexture(gl.TEXTURE_2D, d.prev);
-        gl.uniform1f(this.uImage.uExact, 0);
-        gl.uniform1f(this.uImage.uFade, d.fade);
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-      }
-      gl.bindTexture(gl.TEXTURE_2D, d.tex);
-      gl.uniform1f(this.uImage.uExact, d.exact ? 1 : 0);
-      gl.uniform2f(this.uImage.uTexPx, d.tw, d.th);
-      // A picture appearing for the first time fades in over its
-      // placeholder the same way, with nothing underneath to fade from.
-      gl.uniform1f(this.uImage.uFade, d.fade * d.mix);
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    }
-  }
-
   private pushStub(f: SceneFile, zoom: number): void {
     const n = f.node;
     const floor = STUB_MIN_PX / Math.max(zoom, 1e-6);
@@ -2589,8 +1874,7 @@ export class Scene {
     // line through it at every zoom, which says "a file is here" and stops:
     // with three hundred of them that is a striped field and no information.
     // The name is what makes a placeholder worth drawing.
-    const px = metrics.titleHeight * zoom;
-    const fade = Math.min(1, Math.max(0, (px - 5) / 4));
+    const fade = titleFade(zoom);
     if (fade > 0.004 && room >= 3) {
       const name = n.name.length <= room
         ? n.name
@@ -2789,13 +2073,13 @@ export class Scene {
     // for: it is still finer than the base.
     const need = this.levelNeeded(f, pxPerLine, zoom, f.rows[f.data.lineCount]);
     if (need < BASE_LEVEL && (!f.detail || f.detail.level > need)) {
-      if (this.baking || this.restDrawing) this.bakeLacking = true;
+      if (this.offscreen) this.lacking = true;
       const s = zoom * this.tf.scale;
-      if (this.zoomStill) this.wanted.ask(f, need, n.w * n.h * s * s);
+      if (this.zoomStill) this.residency.wanted.ask(f, need, n.w * n.h * s * s);
     }
     const slot = f.detail ?? f.slot;
     const b = this.overviewBuffer(slot.classIdx, slot.chunkIdx);
-    const vTotal = this.textures.vExtent(slot);
+    const vTotal = this.residency.textures.vExtent(slot);
     const pitch = columnPitch(g);
     const colW = columnWidth(g);
     const colHeight = g.linesPerColumn * metrics.lineHeight;
@@ -2835,481 +2119,8 @@ export class Scene {
     }
   }
 
-  /** Mark the tiles under a file as out of date. */
-  private invalidateTiles(f: SceneFile): void {
-    const n = f.node;
-    this.tiles.invalidate(n.x, n.y, n.w, n.h);
-    this.damageRest([n.x, n.y, n.x + n.w, n.y + n.h]);
-  }
-
-  private damageRest(box: WorldBox = EVERYWHERE): void {
-    const r = this.rest;
-    if (!r) return;
-    const d = r.dirty;
-    r.dirty = d === null ? box : [
-      Math.min(d[0], box[0]), Math.min(d[1], box[1]), Math.max(d[2], box[2]), Math.max(d[3], box[3]),
-    ];
-  }
-
-  /**
-   * The far view at rest: the view rendered once, exactly as the live frame
-   * would draw it, and drawn 1:1 while the camera holds still.
-   *
-   * The tiles are for moving. Drawn at rest they are soft, because they are
-   * resampled twice, once into the tile and once onto the screen, and at
-   * thirty thousand files they were 7.3 off the live picture per channel. A
-   * frame at rest still happens, for the pointer moving over panels and for a
-   * change being shown, and drawing thirty thousand panels for each of those
-   * is what this avoids: they are drawn live over the rest image instead.
-   */
-  private rest: {
-    tex: WebGLTexture; fbo: WebGLFramebuffer; w: number; h: number;
-    x: number; y: number; zoom: number; dpr: number; dirty: WorldBox | null;
-    lacking: boolean; renderedAt: number; retries: number;
-  } | null = null;
-
-  /** Whether the rest image still shows this view. */
-  private restFits(cam: Camera): boolean {
-    const r = this.rest;
-    const { gl } = this;
-    return r !== null && r.dirty === null && r.x === cam.x && r.y === cam.y && r.zoom === cam.zoom
-      && r.w === gl.drawingBufferWidth && r.h === gl.drawingBufferHeight;
-  }
-
-  private renderRest(cam: Camera, skip: (f: SceneFile) => boolean): void {
-    const { gl } = this;
-    const w = gl.drawingBufferWidth;
-    const h = gl.drawingBufferHeight;
-    let r = this.rest;
-    if (!r || r.w !== w || r.h !== h) {
-      if (r) {
-        gl.deleteTexture(r.tex);
-        gl.deleteFramebuffer(r.fbo);
-      }
-      const tex = gl.createTexture()!;
-      gl.bindTexture(gl.TEXTURE_2D, tex);
-      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
-      // Linear: drawn 1:1 at rest it samples texel centres and is exact, and
-      // drawn shifted or scaled under the tiles while moving it is smooth.
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      const fbo = gl.createFramebuffer()!;
-      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
-      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      r = {
-        tex, fbo, w, h, x: 0, y: 0, zoom: 0, dpr: 1, dirty: EVERYWHERE,
-        lacking: false, renderedAt: 0, retries: 0,
-      };
-      this.rest = r;
-    }
-    const moved = r.x !== cam.x || r.y !== cam.y || r.zoom !== cam.zoom || r.dpr !== cam.dpr;
-    if (moved) r.retries = 0;
-    const damage = moved || r.dirty === null ? EVERYWHERE : r.dirty;
-    this.bakeLacking = false;
-    this.restDrawing = true;
-    this.drawView(cam, 0, {
-      target: { fbo: r.fbo, w, h }, only: null, skip, dirs: true, clear: true,
-      live: false, bake: false, damage,
-    });
-    this.restDrawing = false;
-    r.x = cam.x;
-    r.y = cam.y;
-    r.zoom = cam.zoom;
-    r.dpr = cam.dpr;
-    r.dirty = null;
-    r.lacking = this.bakeLacking || (damage !== EVERYWHERE && r.lacking);
-    r.renderedAt = performance.now();
-  }
-  /** Set while the rest image is drawn, so missing detail is noted. */
-  private restDrawing = false;
   /** When the camera last moved, for how long the view has been at rest. */
   private movedAt = 0;
-
-  /**
-   * Whether this frame is drawn from tiles.
-   *
-   * By how many panels are in view, estimated from the area of the layout
-   * the view covers rather than counted, since counting a hundred thousand
-   * panels is the cost this exists to avoid. Never while anything is
-   * sliding: a relayout moves panels between tiles every frame.
-   */
-  private farView(cam: Camera): boolean {
-    const inView = this.estimateInView(cam);
-    const sliding = this.animated.size > 0 || this.dirAnims.size > 0 || this.leaving.size > 0;
-    this.far = this.tiled && !sliding && inView > (this.far ? FAR_LEAVE : FAR_ENTER);
-    return this.far;
-  }
-
-  /** Camera for rendering one tile, gutter included. */
-  private tileCam = new Camera();
-
-  private renderTile(level: number, tx: number, ty: number, dpr: number): void {
-    const t = this.tiles.take(level, tx, ty, this.frameNo);
-    const size = tileWorld(level);
-    const texel = 2 ** level;
-    const cam = this.tileCam;
-    cam.dpr = dpr;
-    cam.vw = this.tiles.side / dpr;
-    cam.vh = this.tiles.side / dpr;
-    cam.zoom = 1 / (texel * dpr);
-    cam.x = tx * size + size / 2;
-    cam.y = ty * size + size / 2;
-    const { gl } = this;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.tiles.fbo);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.tex, 0);
-    this.bakeLacking = false;
-    this.drawView(cam, 0, {
-      target: { fbo: this.tiles.fbo, w: this.tiles.side, h: this.tiles.side },
-      only: null,
-      skip: (f) => Boolean(f.node.media) || this.active.has(f),
-      dirs: true,
-      clear: true,
-      live: false,
-      bake: true,
-    });
-    gl.bindTexture(gl.TEXTURE_2D, t.tex);
-    gl.generateMipmap(gl.TEXTURE_2D);
-    t.dirty = false;
-    t.lacking = this.bakeLacking;
-    t.renderedAt = performance.now();
-  }
-
-  /**
-   * A frame from tiles: the tiles in view, rendered or refreshed inside a
-   * time budget, then what is live drawn over them.
-   *
-   * Where a tile of the level in use is not there yet, the levels either
-   * side of it stand in, coarser first, so zooming through the far range is
-   * never a hole. Only if nothing at all covers the view is it drawn live,
-   * which is the frame this replaced, and then only until the tiles exist.
-   */
-  private renderFar(cam: Camera, dt: number): number {
-    const { gl } = this;
-    const frame = ++this.frameNo;
-    // Drawn live over the tiles or the rest image: what is changing, the
-    // panel under the pointer, and the pictures.
-    const [lx0, ly0, lx1, ly1] = cam.visibleRect(0);
-    // Tile indices covering the view at a level.
-    const range = (l: number): [number, number, number, number] => {
-      const s = tileWorld(l);
-      return [Math.floor(lx0 / s), Math.floor(ly0 / s), Math.floor(lx1 / s), Math.floor(ly1 / s)];
-    };
-    const live = new Set<SceneFile>(this.active);
-    if (this.hoveredPath) {
-      const h = this.files.get(this.hoveredPath);
-      if (h) live.add(h);
-    }
-    for (const i of this.mediaGrid.near(lx0, ly0, lx1, ly1, this.nearMedia)) {
-      const f = this.byNode[this.mediaIdx[i]];
-      if (f) live.add(f);
-    }
-    const drawLive = () => {
-      if (live.size === 0) return;
-      this.drawView(cam, dt, {
-        target: null, only: live, skip: null, dirs: false, clear: false, live: false, bake: false,
-      });
-    };
-
-    // At rest in the sense `render` sets: a single frame without movement in
-    // the middle of a pan drew the rest image, a full live frame, 65
-    // milliseconds at a hundred thousand files.
-    if (this.cameraStill) {
-      const r = this.rest;
-      // Drawn again once the detail it lacked has had time to arrive, as the
-      // tiles are; see TILE_RETRY_MS.
-      const now = performance.now();
-      if (r && r.lacking && r.retries < TILE_RETRIES && !this.streaming()
-        && now - r.renderedAt >= TILE_RETRY_MS) {
-        r.retries++;
-        this.damageRest();
-      }
-      // Out of date only because something in it changed, not because the
-      // view moved: kept a little longer. While a large project loads every
-      // frame adds panels to it, and drawing it again for each of them was a
-      // full live frame, 55 milliseconds at a hundred thousand files, every
-      // frame, for four minutes.
-      const stale = r !== null && r.dirty !== null && r.x === cam.x && r.y === cam.y
-        && r.zoom === cam.zoom && now - r.renderedAt < REST_MIN_MS;
-      const drewRest = !stale && !this.restFits(cam);
-      if (drewRest) {
-        const tr = performance.now();
-        this.renderRest(cam, (f) => live.has(f));
-        this.frameRestMs += performance.now() - tr;
-      }
-      const rr = this.rest!;
-      this.tilesPending = stale || rr.dirty !== null || (rr.lacking && rr.retries < TILE_RETRIES);
-      // Rendered with y up, so drawn with v flipped.
-      this.bindScreenTexture(cam, rr.tex, rr.w, rr.h, [0, 1, 1, 0], [lx0, ly0, lx1 - lx0, ly1 - ly0]);
-      gl.disable(gl.BLEND);
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-      gl.enable(gl.BLEND);
-      gl.uniform4f(this.uImage.uUv, 0, 0, 1, 1);
-      drawLive();
-      // Tiles for this view, made while nothing else is happening, so the
-      // first pan away from it already has them. Not in a frame that just
-      // drew the rest image, which has spent its time.
-      if (!drewRest) {
-        const work = this.tileWork(this.tileLevel(cam), range, REST_TILE_BUDGET_MS, cam.dpr);
-        if (work.pending) this.tilesPending = true;
-      }
-      return this.estimateInView(cam);
-    }
-    const level = this.tileLevel(cam);
-
-    const work = this.tileWork(level, range, TILE_BUDGET_MS, cam.dpr);
-    const missing = work.missing;
-    this.tilesPending = work.pending;
-
-    // Nothing at all covers the view: this frame live, as before tiles.
-    if (missing > 0 && !this.rest && this.tiles.size <= work.done) {
-      this.tilesPending = true;
-      return this.drawView(cam, dt, LIVE);
-    }
-
-    // Tiles, coarse to fine, so a finer one covers what a coarser one only
-    // stood in for.
-    this.useScreenImage(cam, 0);
-    const [br, bg, bb] = rgb(this.pal.surface.bg);
-    gl.clearColor(br, bg, bb, 1);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    // Rendered with y up, so drawn with v flipped; and only the inside of
-    // the gutter.
-    const g = TILE_GUTTER / this.tiles.side;
-    gl.uniform4f(this.uImage.uUv, g, 1 - g, 1 - g, g);
-    gl.activeTexture(gl.TEXTURE0);
-    quadAttrib(gl, this.progImage, this.quad);
-    // The view as it was at rest, under everything, so a pan starting from
-    // rest has no holes while the tiles for it are still being made.
-    const rest = this.rest;
-    if (missing > 0 && rest && rest.dirty === null) {
-      const ww = rest.w / (rest.zoom * rest.dpr);
-      const wh = rest.h / (rest.zoom * rest.dpr);
-      gl.uniform4f(this.uImage.uUv, 0, 1, 1, 0);
-      gl.bindTexture(gl.TEXTURE_2D, rest.tex);
-      gl.uniform4f(this.uImage.uRect, rest.x - ww / 2, rest.y - wh / 2, ww, wh);
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-      gl.uniform4f(this.uImage.uUv, g, 1 - g, 1 - g, g);
-    }
-    const levels = missing > 0 ? [level + 2, level + 1, level - 1, level] : [level];
-    for (const l of levels) {
-      const s = tileWorld(l);
-      const [ax0, ay0, ax1, ay1] = range(l);
-      for (let ty = ay0; ty <= ay1; ty++) {
-        for (let tx = ax0; tx <= ax1; tx++) {
-          const t = this.tiles.get(l, tx, ty);
-          if (!t) continue;
-          t.seen = frame;
-          gl.bindTexture(gl.TEXTURE_2D, t.tex);
-          gl.uniform4f(this.uImage.uRect, tx * s, ty * s, s, s);
-          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-        }
-      }
-    }
-    gl.uniform4f(this.uImage.uUv, 0, 0, 1, 1);
-
-    drawLive();
-    return this.estimateInView(cam);
-  }
-
-  /**
-   * Render the tiles of a level over the view that are missing or out of
-   * date, nearest the middle first, inside a time budget. At least one per
-   * call, so a tile slower than the budget still gets made.
-   */
-  private tileWork(
-    level: number,
-    range: (l: number) => [number, number, number, number],
-    budgetMs: number,
-    dpr: number,
-  ): { missing: number; done: number; pending: boolean } {
-    const [tx0, ty0, tx1, ty1] = range(level);
-    const todo: [number, number, number][] = [];
-    let missing = 0;
-    const cx = (tx0 + tx1) / 2;
-    const cy = (ty0 + ty1) / 2;
-    const now = performance.now();
-    let waiting = false;
-    for (let ty = ty0; ty <= ty1; ty++) {
-      for (let tx = tx0; tx <= tx1; tx++) {
-        const t = this.tiles.get(level, tx, ty);
-        if (!t) missing++;
-        // A tile drawn before its panels' detail was in is drawn again once
-        // it has had time to arrive, a few times at most: detail arriving
-        // does not mark tiles out of date by itself, since that made every
-        // layer written a tile rendered, which fed itself for twenty seconds
-        // on thirty thousand files.
-        if (t?.lacking && t.retries < TILE_RETRIES) {
-          waiting = true;
-          if (!this.streaming() && now - t.renderedAt >= TILE_RETRY_MS) {
-            t.retries++;
-            t.dirty = true;
-          }
-        }
-        if (!t || t.dirty) todo.push([tx, ty, (t ? 1e6 : 0) + Math.hypot(tx - cx, ty - cy)]);
-      }
-    }
-    todo.sort((a, b) => a[2] - b[2]);
-    const t0 = performance.now();
-    let done = 0;
-    for (const [tx, ty] of todo) {
-      if (performance.now() - t0 > budgetMs && done > 0) break;
-      const had = this.tiles.get(level, tx, ty);
-      this.renderTile(level, tx, ty, dpr);
-      if (!had) missing--;
-      done++;
-    }
-    this.frameTiles += done;
-    if (done > 0) this.frameTileMs += performance.now() - t0;
-    return { missing, done, pending: done < todo.length || waiting };
-  }
-
-  /**
-   * The tile level for a zoom: the one whose texels are nearest the screen's
-   * pixels. To the nearest rather than down, which would never magnify a
-   * tile but needs up to four times the tiles: tiles are what the view is
-   * drawn from while it moves, soft by construction, since they are
-   * resampled twice, and measured against the live frame the nearest level
-   * came out 7.3 off and the level below 8.5, the extra minification adding
-   * softness of its own. At rest the rest image is drawn instead.
-   */
-  private tileLevel(cam: Camera): number {
-    return Math.round(Math.log2(1 / (cam.zoom * cam.dpr)));
-  }
-
-  /** Panels in view, estimated from the share of the layout it covers. */
-  private estimateInView(cam: Camera): number {
-    const [vx0, vy0, vx1, vy1] = cam.visibleRect(0);
-    const [bx0, by0, bx1, by1] = this.layout.bounds;
-    const ix = Math.max(0, Math.min(bx1, vx1) - Math.max(bx0, vx0));
-    const iy = Math.max(0, Math.min(by1, vy1) - Math.max(by0, vy0));
-    return Math.round(
-      (this.layout.files.length * ix * iy) / Math.max(1, (bx1 - bx0) * (by1 - by0)),
-    );
-  }
-
-  /** Detail held and allowed, in bytes, and how many panels hold it. */
-  detailStats(): { bytes: number; budget: number; files: number } {
-    return { bytes: this.detailBytes, budget: this.detailBudget(), files: this.detailed.size };
-  }
-
-  /** Give a file's detail layer back. */
-  private dropDetail(f: SceneFile): void {
-    if (!f.detail) return;
-    this.detailBytes -= this.textures.slotBytes(f.detail);
-    this.textures.release(f.detail);
-    f.detail = null;
-    this.detailed.delete(f);
-  }
-
-  /** Detail may take this many bytes, from the size of the drawing buffer. */
-  private detailBudget(): number {
-    const { gl } = this;
-    return Math.max(64 << 20, DETAIL_BYTES_PER_PIXEL * gl.drawingBufferWidth * gl.drawingBufferHeight);
-  }
-
-  /**
-   * Free detail until `bytes` more fit the budget, from the panels drawn
-   * longest ago. Never one drawn this frame: taking what is on screen to
-   * make room for something else on screen only moves the blur around.
-   */
-  private evict(bytes: number, frame: number): boolean {
-    const budget = this.detailBudget();
-    if (this.detailBytes + bytes <= budget) return true;
-    // Sorted once per frame, when it is first needed, and walked from there:
-    // sorting per write was the whole cost of a frame that streamed a few
-    // hundred layers into a full budget.
-    if (this.evictFrame !== frame) {
-      this.evictFrame = frame;
-      this.evictQueue = [...this.detailed].filter((f) => f.drawnAt !== frame);
-      this.evictQueue.sort((a, b) => b.drawnAt - a.drawnAt);
-    }
-    while (this.evictQueue.length > 0) {
-      const f = this.evictQueue.pop()!;
-      if (!f.detail) continue;
-      this.dropDetail(f);
-      if (this.detailBytes + bytes <= budget) return true;
-    }
-    return false;
-  }
-  private evictFrame = -1;
-  /** Panels holding detail, most recently drawn first, so `pop` takes the
-   *  one drawn longest ago. */
-  private evictQueue: SceneFile[] = [];
-
-  /**
-   * Write the detail this frame asked for, largest panels first, inside the
-   * time budget and the byte budget.
-   */
-  private stream(frame: number): void {
-    const wanted = this.wanted;
-    this.streamPending = false;
-    if (wanted.size === 0) return;
-    // Not while a project is still being opened, whose bases go to the
-    // workers first.
-    if (this.rasterBusy()) {
-      this.streamPending = true;
-      return;
-    }
-    // Kept from one frame to the next until written, rather than rebuilt from
-    // what each frame drew: at rest the far view draws its rest image and no
-    // panels, so a list rebuilt per frame was empty after the first, and the
-    // detail stopped streaming after fifteen files out of ten thousand.
-    const t0 = performance.now();
-    while (wanted.size > 0) {
-      if (performance.now() - t0 > this.writeLeft) {
-        this.streamPending = true;
-        break;
-      }
-      const { key: f, level } = wanted.take()!;
-      // Gone, or rewritten since it was asked for.
-      if (this.files.get(f.node.path) !== f || f.node.stub || f.writing) continue;
-      if (f.detail && f.detail.level <= level) continue;
-      const rows = f.rows[f.data.lineCount];
-      const bytes = this.textures.bytesFor(rows, level);
-      const freed = f.detail ? this.textures.slotBytes(f.detail) : 0;
-      if (!this.evict(bytes - freed, frame)) {
-        // The budget is full of what is on screen; the rest waits for the
-        // view to change rather than being asked for every frame.
-        wanted.clear();
-        break;
-      }
-      this.write(f, f.data, level, false);
-      this.frameWrites++;
-      this.streamPending = true;
-    }
-  }
-
-  private drawOverview(): void {
-    const { gl } = this;
-    let any = false;
-    for (const b of this.overviewByChunk.values()) if (b.count > 0) any = true;
-    if (!any) return;
-
-    gl.useProgram(this.progOverview);
-    gl.uniformMatrix3fv(this.uOverview.uView, false, this.view);
-    gl.uniform1i(this.uOverview.uTex, 0);
-    gl.uniform1f(this.uOverview.uSharp, this.sharpen ? 1 : 0);
-    gl.uniform1f(this.uOverview.uLangTint, this.langTint);
-    gl.uniform3fv(this.uOverview['uFamily[0]'], this.familyFlat);
-    gl.activeTexture(gl.TEXTURE0);
-
-    for (const [key, b] of this.overviewByChunk) {
-      if (b.count === 0) continue;
-      const [ci, chi] = key.split(':').map(Number);
-      gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.textures.texture(ci, chi));
-      gl.uniform1f(this.uOverview.uTexRows, this.textures.texRowsOf(ci));
-      b.upload();
-      quadAttrib(gl, this.progOverview, this.quad);
-      gl.bindBuffer(gl.ARRAY_BUFFER, b.buf);
-      instanceAttribs(gl, this.progOverview, OVERVIEW_STRIDE, [
-        ['aRect', 4, 0], ['aUv', 4, 4], ['aMeta', 3, 8],
-      ]);
-      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, b.count);
-    }
-  }
 
   /** Reused by `visibleRuns`, which yields it rather than a fresh tuple: the
    *  consumers destructure it immediately and none of them keeps it. */
@@ -3318,6 +2129,7 @@ export class Scene {
   private runs: number[] = [];
   private cracks: number[] = [];
   private runTuple: [number, number, number, number] = [0, 0, 0, 0];
+  private runRect: [number, number, number] = [0, 0, 0];
 
   /**
    * Which screen rows of which code columns of this file are on screen.
@@ -3373,11 +2185,7 @@ export class Scene {
     const line = lineAtRow(f.rows, row);
     this.riLine = line;
     this.riWrap = row - f.rows[line];
-    this.riY = this.rowY(f, row, column);
-  }
-
-  private rowY(f: SceneFile, row: number, column: number): number {
-    return f.node.y + textOriginY + (row - column * f.node.geom.linesPerColumn) * metrics.lineHeight;
+    this.riY = rowTop(f.node.y, f.node.geom, row, column);
   }
 
   private pushSpans(
@@ -3447,20 +2255,6 @@ export class Scene {
       }
       b.count = o / SPAN_STRIDE;
     }
-  }
-
-
-  private drawSpans(): void {
-    if (this.spans.count === 0) return;
-    const { gl } = this;
-    gl.useProgram(this.progSpan);
-    gl.uniformMatrix3fv(this.uSpan.uView, false, this.view);
-    gl.uniform3fv(this.uSpan['uKind[0]'], this.spanFlat);
-    this.spans.upload();
-    quadAttrib(gl, this.progSpan, this.quad);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.spans.buf);
-    instanceAttribs(gl, this.progSpan, SPAN_STRIDE, [['aRect', 4, 0], ['aKindFade', 2, 4]]);
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.spans.count);
   }
 
   /**
@@ -3586,7 +2380,6 @@ export class Scene {
     }
   }
 
-
   private drawGlyphs(pxPerLine: number, dpr: number): void {
     if (this.glyphs.count === 0) return;
     const em = (metrics.charWidth / this.atlas.advanceRatio) * (pxPerLine / metrics.lineHeight);
@@ -3623,188 +2416,7 @@ export class Scene {
     const emWorld = oneToOne
       ? metrics.charWidth / this.atlas.advanceRatio
       : level.size / Math.max(1e-6, scalePx);
-    this.drawGlyphRun(level, this.kindFlat, emWorld, oneToOne, this.glyphs);
-  }
-
-  private drawGlyphRun(
-    level: AtlasLevel,
-    ink: Float32Array,
-    emWorld: number,
-    oneToOne: boolean,
-    b: InstanceBuffer,
-  ): void {
-    const { gl } = this;
-    gl.useProgram(this.progGlyph);
-    this.pixelUniforms(this.uGlyph);
-    gl.uniform3fv(this.uGlyph['uKind[0]'], ink);
-    gl.uniform1i(this.uGlyph.uAtlas, 0);
-    gl.uniform2f(this.uGlyph.uCell, level.cellW / level.texW, level.cellH / level.texH);
-    gl.uniform2f(this.uGlyph.uBoxPx, level.cellW, level.cellH);
-    gl.uniform1f(this.uGlyph.uEmWorld, emWorld);
-    gl.uniform1f(this.uGlyph.uGridCols, GlyphAtlas.gridCols);
-    gl.uniform1f(this.uGlyph.uGridRows, level.rows);
-    // Only a glyph drawn 1:1 lands where a phase can be chosen for it; a
-    // scaled one is resampled anyway and takes the first grid.
-    gl.uniform1f(this.uGlyph.uPhases, oneToOne ? level.phases : 1);
-    gl.uniform2f(this.uGlyph.uViewport, this.viewW, this.viewH);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, level.tex);
-    b.upload();
-    quadAttrib(gl, this.progGlyph, this.quad);
-    gl.bindBuffer(gl.ARRAY_BUFFER, b.buf);
-    instanceAttribs(gl, this.progGlyph, GLYPH_STRIDE, [
-      ['aPosGlyph', 4, 0], ['aSizeFade', 2, 4],
-    ]);
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, b.count);
-  }
-
-  /**
-   * The directory names and the breadcrumb, over whatever the frame drew.
-   *
-   * In screen space and on every frame, live or far: their size does not
-   * follow the zoom, so baked into a tile or the rest image they would scale
-   * with it. A few dozen plates and a few hundred glyphs, next to a frame of
-   * thousands of panels.
-   */
-  private drawLabels(cam: Camera): void {
-    const { gl } = this;
-    const zoom = cam.zoom;
-    const hw = cam.vw / 2;
-    const hh = cam.vh / 2;
-    const [vx0, vy0, vx1, vy1] = cam.visibleRect(0);
-    const dirs = this.layout.dirs;
-    const list = this.screenDirs;
-    list.length = 0;
-    for (const i of this.dirGrid.near(vx0, vy0, vx1, vy1, this.nearDirs)) {
-      const d = dirs[i];
-      if (d.w * zoom < MIN_LABELLED.w || d.h * zoom < MIN_LABELLED.h) continue;
-      if (!this.shownDirs.has(d.path)) continue;
-      const anim = this.dirAnims.get(d.path);
-      const r = anim ? applyTo(transformFor(d, anim), d) : d;
-      list.push({
-        path: d.path, name: d.name, depth: d.depth,
-        x: (r.x - cam.x) * zoom + hw, y: (r.y - cam.y) * zoom + hh,
-        w: r.w * zoom, h: r.h * zoom,
-      });
-    }
-    // Outer before inner, and among equals the larger first: that is the
-    // order labels win collisions in.
-    list.sort((a, b) => a.depth - b.depth || b.w * b.h - a.w * a.h);
-    const p = placeLabels(list, {
-      vw: cam.vw, vh: cam.vh, advance: this.atlas.advanceRatio,
-      dpr: cam.dpr,
-    });
-    this.placement = p;
-
-    this.labelRects.reset();
-    for (const b of this.labelGlyphs.values()) b.reset();
-    this.tf = IDENTITY;
-    const dpr = cam.dpr;
-    if (p.crumb) {
-      const c = p.crumb;
-      // A tab like the labels, in the frame colour of the trunk.
-      this.pushRect(this.labelRects, c.plate.x, c.plate.y, c.plate.w, c.plate.h, this.pal.surface.borderStrong, 1, 0, 0);
-      for (const sep of c.seps) this.pushLabelText(sep.text, sep.x, c.plate, c.size, dpr, LabelInk.Faint, 1);
-      for (const k of c.crumbs) this.pushLabelText(k.text, k.box.x, c.plate, c.size, dpr, LabelInk.Text, 1);
-    }
-    for (const l of p.labels) {
-      const i = this.dirIndex.get(l.path);
-      if (i === undefined) continue;
-      const { edge } = dirColours(this.pal, this.branch.get(dirs[i].path) ?? -1, dirs[i].depth);
-      const alpha = l.alpha * (this.matched && !this.matchedDirs.has(l.path) ? SEARCH_DIM : 1);
-      // The frame's own colour, so the tab and the frame are one shape.
-      this.pushRect(this.labelRects, l.plate.x, l.plate.y, l.plate.w, l.plate.h, edge, alpha, 0, 0);
-      this.pushLabelText(l.text, l.plate.x + PLATE_PAD * l.size, l.plate, l.size, dpr, LabelInk.Text, alpha);
-    }
-
-    const lc = this.labelCam;
-    lc.vw = cam.vw;
-    lc.vh = cam.vh;
-    lc.dpr = dpr;
-    lc.zoom = 1;
-    lc.x = hw;
-    lc.y = hh;
-    this.setView(lc);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    this.viewW = gl.drawingBufferWidth;
-    this.viewH = gl.drawingBufferHeight;
-    gl.viewport(0, 0, this.viewW, this.viewH);
-    this.drawRects(this.labelRects);
-    this.writeLabelInk();
-    for (const [size, b] of this.labelGlyphs) if (b.count > 0) this.drawLabelGlyphs(size, b, dpr);
-  }
-
-  /** A line of label text in a plate, centred on what is visible of it, cap
-   *  height to descender, the way the panel headers are. */
-  private pushLabelText(
-    str: string, x: number, plate: { y: number; h: number }, size: number, dpr: number,
-    ink: number, alpha: number,
-  ): void {
-    const px = size * dpr;
-    const one = GlyphAtlas.oneToOne(px);
-    const em = one ? GlyphAtlas.exactSize(px) / dpr : size;
-    const baseline = one ? GlyphAtlas.baselineAt(GlyphAtlas.exactSize(px)) / dpr : size * BASELINE_RATIO;
-    const cap = baseline - em * this.atlas.capRatio;
-    const tail = baseline + em * this.atlas.descenderRatio;
-    const top = plate.y + (plate.h - (tail - cap)) / 2 - cap;
-    let b = this.labelGlyphs.get(size);
-    if (!b) {
-      b = new InstanceBuffer(this.gl, GLYPH_STRIDE, 512);
-      this.labelGlyphs.set(size, b);
-    }
-    const advance = this.atlas.advanceRatio * size;
-    for (let i = 0; i < str.length; i++) {
-      const idx = this.atlas.index(str.charCodeAt(i));
-      if (idx < 0) continue;
-      const o = b.alloc();
-      const d = b.data;
-      d[o] = x + i * advance;
-      d[o + 1] = top;
-      d[o + 2] = idx;
-      d[o + 3] = ink;
-      d[o + 4] = size;
-      d[o + 5] = alpha;
-    }
-  }
-
-  /** One size of label text, from an atlas of its own drawn 1:1. */
-  private drawLabelGlyphs(size: number, b: InstanceBuffer, dpr: number): void {
-    const px = size * dpr;
-    const level = this.atlas.label(px);
-    const one = GlyphAtlas.oneToOne(px);
-    this.drawGlyphRun(level, this.labelInk, one ? size : level.size / dpr, one, b);
-  }
-
-  /**
-   * The label inks: text on a tab, and the same halfway into the tab for the
-   * breadcrumb's separators.
-   *
-   * Whichever of the theme's ink and its ground stands further from the
-   * frame colour in luminance. A frame's hue is rotated at the border's own
-   * luminance, see `mixToward`, so one choice holds for every branch.
-   */
-  private writeLabelInk(): void {
-    const s = this.pal.surface;
-    const set = (slot: number, c: number) => {
-      const [r, g, b] = rgb(c);
-      this.labelInk[slot * 3] = r;
-      this.labelInk[slot * 3 + 1] = g;
-      this.labelInk[slot * 3 + 2] = b;
-    };
-    const lum = (c: number) => {
-      const [r, g, b] = rgb(c);
-      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-    };
-    const tab = lum(s.borderStrong);
-    const text = Math.abs(lum(s.ink) - tab) >= Math.abs(lum(s.bg) - tab) ? s.ink : s.bg;
-    set(LabelInk.Text, text);
-    set(LabelInk.Faint, lerp(text, s.borderStrong, 0.45));
-  }
-
-  /** What a click at a screen position lands on: a directory's label or a
-   *  crumb, as the directory's path. */
-  labelAt(sx: number, sy: number): string | null {
-    return labelAt(this.placement, sx, sy);
+    this.passes.drawGlyphRun(level, this.kindFlat, emWorld, oneToOne, this.glyphs);
   }
 
   /**
@@ -3875,15 +2487,11 @@ export class Scene {
         bands[row - firstRow] = band;
         marks[row - firstRow] = mark;
       }
-      const runs = rowRuns(bands, n, this.runs);
-      for (let r = 0; r < runs.length; r += 3) {
-        const from = firstRow + runs[r];
-        this.pushBand(colX, this.rowY(f, from, c), colW, (runs[r + 1] - runs[r]) * lh, runs[r + 2], BAND_MIX * fade, over);
+      for (const [y, h, colour] of this.runRects(f, bands, n, firstRow, c)) {
+        this.pushBand(colX, y, colW, h, colour, BAND_MIX * fade, over);
       }
-      rowRuns(marks, n, runs);
-      for (let r = 0; r < runs.length; r += 3) {
-        const from = firstRow + runs[r];
-        this.pushRun(this.fgRects, colX - w - 1, this.rowY(f, from, c), w, (runs[r + 1] - runs[r]) * lh, runs[r + 2], 0.85 * fade);
+      for (const [y, h, colour] of this.runRects(f, marks, n, firstRow, c)) {
+        this.pushRun(this.fgRects, colX - w - 1, y, w, h, colour, 0.85 * fade);
       }
       for (let k = 0; k < cracks.length; k += 2) {
         // Through the margin as well, so it reads as a cut across the column
@@ -3893,6 +2501,19 @@ export class Scene {
           cracks[k + 1], 0.9 * fade, 0, 0,
         );
       }
+    }
+  }
+
+  private *runRects(
+    f: SceneFile, keys: Int32Array, n: number, firstRow: number, column: number,
+  ): Generator<[y: number, h: number, key: number]> {
+    const runs = rowRuns(keys, n, this.runs);
+    const t = this.runRect;
+    for (let r = 0; r < runs.length; r += 3) {
+      t[0] = rowTop(f.node.y, f.node.geom, firstRow + runs[r], column);
+      t[1] = (runs[r + 1] - runs[r]) * metrics.lineHeight;
+      t[2] = runs[r + 2];
+      yield t;
     }
   }
 
@@ -3929,7 +2550,7 @@ export class Scene {
         const band = bandColour(this.pal.surface.panelBg, this.pal.surface.accent, mix);
         for (let row = from; row < to; row++) {
           if (row < firstRow || row > lastRow) continue;
-          const y = f.node.y + textOriginY + (row - c * g.linesPerColumn) * metrics.lineHeight;
+          const y = rowTop(f.node.y, g, row, c);
           this.pushRect(this.bgRects, colX, y, colW, metrics.lineHeight, band, 1, 0, 0);
         }
       }
@@ -3968,7 +2589,7 @@ export class Scene {
     b: InstanceBuffer, x: number, y: number, w: number, h: number, fill: number, fillA: number,
   ): void {
     const rows = h / metrics.lineHeight;
-    const pixelRows = Math.max(1, h * this.tf.scale * Math.abs(this.pixels[1]));
+    const pixelRows = Math.max(1, h * this.tf.scale * Math.abs(this.passes.pixels[1]));
     const layers = Math.max(1, rows / pixelRows);
     const t = this.tf.alpha;
     this.pushRect(b, x, y, w, h, fill, (1 - (1 - fillA * t) ** layers) / t, 0, 0);
@@ -4017,10 +2638,9 @@ export class Scene {
         const to = Math.min(line + 1 <= f.data.lineCount ? f.rows[line + 1] : f.rows[line] + 1, lastRow + 1);
         if (to > from) keys.fill(colour, from - firstRow, to - firstRow);
       }
-      const runs = rowRuns(keys, n, this.runs);
-      for (let r = 0; r < runs.length; r += 3) {
+      for (const [y, h] of this.runRects(f, keys, n, firstRow, c)) {
         // Pushed after the standing bands, so a change overrides one.
-        this.pushBand(colX, this.rowY(f, firstRow + runs[r], c), colW, (runs[r + 1] - runs[r]) * metrics.lineHeight, colour, mix, over);
+        this.pushBand(colX, y, colW, h, colour, mix, over);
       }
     }
   }

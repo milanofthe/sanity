@@ -66,7 +66,7 @@ const cost = () => page.evaluate(() => {
 await open('demo=pathsim');
 const whole = await page.evaluate(() => {
   const app = window.__sanity.app;
-  const p = app.scene.placement;
+  const p = app.scene.dirLabels.placement;
   const dirs = new Map(app.layout.dirs.map((d) => [d.path, d]));
   const cam = app.cam;
   // The corner as the rect shader snaps it: to the nearest device pixel.
@@ -123,7 +123,7 @@ const inside = await page.evaluate(async () => {
     .filter((x) => x.name && (d.path === x.path || d.path.startsWith(`${x.path}/`)))
     .sort((a, b) => a.depth - b.depth)
     .map((x) => x.path);
-  return { want, got: app.scene.placement.crumb?.crumbs.map((c) => c.path) ?? [] };
+  return { want, got: app.scene.dirLabels.placement.crumb?.crumbs.map((c) => c.path) ?? [] };
 });
 report(
   inside.got.join(' > ') === inside.want.join(' > '),
@@ -133,7 +133,7 @@ report(
 // A click on the first crumb goes to its directory.
 const flew = await page.evaluate(async () => {
   const app = window.__sanity.app;
-  const c = app.scene.placement.crumb.crumbs[0];
+  const c = app.scene.dirLabels.placement.crumb.crumbs[0];
   const r = document.querySelector('canvas').getBoundingClientRect();
   const at = { clientX: r.left + c.box.x + 2, clientY: r.top + c.box.y + c.box.h / 2, pointerId: 1, bubbles: true };
   const canvas = document.querySelector('canvas');
@@ -152,7 +152,7 @@ report(
 // Cost, on the demo and at ten thousand files.
 await open('files=10000&lines=100');
 const bigMs = await cost();
-const bigLabels = await page.evaluate(() => window.__sanity.app.scene.placement.labels.length);
+const bigLabels = await page.evaluate(() => window.__sanity.app.scene.dirLabels.placement.labels.length);
 report(Math.max(demoMs, bigMs) <= MAX_MS,
   `label pass ${demoMs.toFixed(2)} ms on the demo, ${bigMs.toFixed(2)} ms at 10000 files (${bigLabels} labels), at most ${MAX_MS}`);
 

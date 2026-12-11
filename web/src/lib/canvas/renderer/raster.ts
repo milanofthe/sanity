@@ -16,8 +16,21 @@ import { spanCol, spanKind, spanLen } from '$lib/canvas/data/wire';
  */
 const SAT_FLOOR = 0.25;
 
+/**
+ * Texel rows per height class. A file lands in the smallest class at least as
+ * tall as its line count, capped at the largest.
+ *
+ * The steps are powers of two one apart, not four: with a factor of four
+ * between classes a 400 line file is given 1024 texel rows and wastes three
+ * quarters of them, which measured as hundreds of megabytes across a real
+ * repository. One texel row per source line is the right resolution because
+ * token geometry does not take over until three pixels per line, and lines
+ * have to stay distinguishable up to that point.
+ */
+export const HEIGHT_CLASSES = [32, 64, 128, 256, 512, 1024, 2048, 4096] as const;
+
 /** Largest height class, which sizes the scratch buffers. */
-const MAX_ROWS = 4096;
+const MAX_ROWS = HEIGHT_CLASSES[HEIGHT_CLASSES.length - 1];
 
 /** What one file's overview is rasterised from. */
 export interface RasterInput {

@@ -525,9 +525,6 @@ export function textIndent(g: PanelGeometry): number {
   return g.numberCols * metrics.charWidth;
 }
 
-/** Where line `i` sits inside the panel's text area, in world units. */
-export function linePosition(g: PanelGeometry, i: number): [number, number] {
-  const col = Math.min(g.columns - 1, Math.floor(i / g.linesPerColumn));
-  const row = i - col * g.linesPerColumn;
-  return [textOriginX + col * columnPitch(g), textOriginY + row * metrics.lineHeight];
+export function rowTop(y: number, g: PanelGeometry, row: number, column: number): number {
+  return y + textOriginY + (row - column * g.linesPerColumn) * metrics.lineHeight;
 }

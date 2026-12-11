@@ -386,7 +386,7 @@ const created = await page.evaluate((path) => {
   f.data.lineState.fill(0);
   f.state = 0;
   f.since = Infinity;
-  app.scene.markCreated([path]);
+  app.scene.changes.markCreated([path]);
   let n = 0;
   for (let i = 0; i < f.data.lineState.length; i++) if (f.data.lineState[i] !== 0) n++;
   return { marked: n, of: f.data.lineCount, since: f.since, recent: app.recentCount() };

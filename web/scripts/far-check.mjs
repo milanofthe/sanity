@@ -1,6 +1,6 @@
 // The far view: the canvas drawn from tiles while moving and from a rest
 // image while still, once a project has more panels in view than are worth
-// drawing one by one; see tiles.ts and `renderFar` in scene.ts.
+// drawing one by one; see far.ts.
 //
 // Three things have to hold, and the other checks cannot see any of them,
 // since they all run on projects too small to reach the far view:
@@ -57,7 +57,7 @@ const shot = async (mode) => {
     const app = window.__sanity.app;
     const s = app.scene;
     const root = app.layout.root;
-    s.tiled = mode !== 'live';
+    s.farView.tiled = mode !== 'live';
     app.cam.zoom = Math.min(app.cam.vw / root.w, app.cam.vh / root.h) * 1.5;
     app.cam.x = root.w * 0.45;
     app.cam.y = root.h * 0.45;
@@ -70,7 +70,7 @@ const shot = async (mode) => {
     for (let i = 0; i < 1200 && quiet < 10; i++) {
       app.invalidate();
       await new Promise((q) => requestAnimationFrame(q));
-      quiet = !s.streamPending && !s.tilesPending ? quiet + 1 : 0;
+      quiet = !s.residency.streamPending && !s.farView.tilesPending ? quiet + 1 : 0;
     }
     // What a frame here costs once it is settled: the median of a few, since
     // the last one of the settling may be the rest image being drawn again.
@@ -103,13 +103,13 @@ const shot = async (mode) => {
     const s = window.__sanity.app.scene;
     s.restoreRender?.();
     delete s.restoreRender;
-    return s.far;
+    return s.farView.far;
   });
   return { ms, far, png };
 };
 
 await page.evaluate(() => {
-  const s = window.__sanity.app.scene;
+  const s = window.__sanity.app.scene.residency;
   const stream = s.stream.bind(s);
   const write = s.write.bind(s);
   let lastStart = 0;
@@ -153,7 +153,7 @@ const restRender = (change) => page.evaluate(async (change) => {
       s.ensure(f.node, window.__check.payload(f.data, order, true));
     }
   } else {
-    s.damageRest();
+    s.farView.damageRest();
   }
   for (let i = 0; i < 120 && !damage; i++) {
     app.invalidate();
@@ -165,7 +165,7 @@ const restRender = (change) => page.evaluate(async (change) => {
 }, change);
 await shot('rest');
 await page.evaluate(() => {
-  const s = window.__sanity.app.scene;
+  const s = window.__sanity.app.scene.residency;
   s.streamWas = s.stream;
   s.stream = () => {};
 });
@@ -175,7 +175,7 @@ const partialPng = await canvasShot(page);
 const full = await restRender(false);
 const fullPng = await canvasShot(page);
 await page.evaluate(() => {
-  const s = window.__sanity.app.scene;
+  const s = window.__sanity.app.scene.residency;
   s.stream = s.streamWas;
 });
 const changedPixels = pixelDiff(unchanged, partialPng, 0);

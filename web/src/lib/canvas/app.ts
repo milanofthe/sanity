@@ -501,7 +501,7 @@ export class CanvasApp {
     // would have made.
     const delays = this.waveDelays([...inPlace, ...deferred].map(([p]) => p).concat(created));
     for (const [path, data] of [...inPlace, ...deferred]) this.touch(path, data, warm, delays.get(path) ?? 0);
-    if (warm) this.scene?.markCreated(created, delays);
+    if (warm) this.scene?.changes.markCreated(created, delays);
     this.invalidate();
     return true;
   }
@@ -533,26 +533,26 @@ export class CanvasApp {
     return (
       this.pending.length > 0
       || (this.scene?.animating ?? false)
-      || (this.scene?.changing ?? false)
+      || (this.scene?.changes.changing ?? false)
       // A picture still fading in: an export or a check reading pixels now
       // would catch it half there.
       || (this.scene?.media?.fading() ?? false)
       // Overviews still being rasterised.
-      || (this.scene?.rasterBusy() ?? false)
+      || (this.scene?.residency.rasterBusy() ?? false)
       || this.cam.flying
     );
   }
 
   /** Files that differ from the baseline, as the scene has them. */
   changedCount(): number {
-    return this.scene?.changedCount() ?? 0;
+    return this.scene?.changes.changedCount() ?? 0;
   }
 
   /** Files inside their change window: flashing, or still marked. Counted
    *  apart from the marked ones because a file can be inside the window with
    *  nothing marked, which is what a deletion at the end of a file leaves. */
   recentCount(): number {
-    return this.scene?.recentCount() ?? 0;
+    return this.scene?.changes.recentCount() ?? 0;
   }
 
   /**
@@ -933,7 +933,7 @@ export class CanvasApp {
    */
   touch(path: string, data?: FileData, warm = true, delay = 0): void {
     this.invalidate();
-    this.scene?.touch(path, data, warm, delay);
+    this.scene?.changes.touch(path, data, warm, delay);
   }
 
   /**
@@ -981,7 +981,7 @@ export class CanvasApp {
   /** What a double click or a double tap does at a point: fits the panel
    *  under it, or the whole project over the background. */
   private fitAt(sx: number, sy: number): void {
-    if ((this.scene?.labelAt(sx, sy) ?? null) !== null) return;
+    if ((this.scene?.dirLabels.labelAt(sx, sy) ?? null) !== null) return;
     this.handled = true;
     const hit = this.fileAt(sx, sy);
     if (hit) this.focusFile(hit.path);
@@ -1035,7 +1035,7 @@ export class CanvasApp {
           return;
         }
       }
-      const dir = this.scene?.labelAt(...local(e)) ?? null;
+      const dir = this.scene?.dirLabels.labelAt(...local(e)) ?? null;
       if (dir !== null) {
         this.focusDir(dir);
         return;
@@ -1073,7 +1073,7 @@ export class CanvasApp {
       }
       // A directory's label lies over the panels under it and takes the
       // click, so it takes the pointer too.
-      const onLabel = (this.scene?.labelAt(...local(e)) ?? null) !== null;
+      const onLabel = (this.scene?.dirLabels.labelAt(...local(e)) ?? null) !== null;
       const hit = onLabel ? null : this.headerAt(...local(e));
       if (hit !== this.hovered) {
         this.invalidate();
@@ -1154,7 +1154,7 @@ export class CanvasApp {
   private releaseAppear(frameMs: number): void {
     const s = this.scene;
     if (!s?.holdAppear) return;
-    const written = this.pending.length === 0 && !s.rasterBusy();
+    const written = this.pending.length === 0 && !s.residency.rasterBusy();
     this.appearQuiet = written && frameMs < APPEAR_STEADY_MS ? this.appearQuiet + 1 : 0;
     if (this.appearQuiet >= 3 || performance.now() - this.appearHeldAt > APPEAR_HOLD_MAX_MS) {
       s.holdAppear = false;
@@ -1163,14 +1163,14 @@ export class CanvasApp {
 
   private uploadBudget(): void {
     if (!this.scene) return;
-    this.scene.startWrites();
+    this.scene.residency.startWrites();
     if (!this.layout || this.pending.length === 0) return;
     const t0 = performance.now();
     while (
-      this.pending.length > 0 && performance.now() - t0 < this.scene.writeBudget()
+      this.pending.length > 0 && performance.now() - t0 < this.scene.residency.writeBudget()
       // The workers rasterising the overviews are busy: the rest waits for a
       // later frame rather than queueing copies of its token arrays.
-      && !this.scene.rasterSaturated()
+      && !this.scene.residency.rasterSaturated()
     ) {
       const path = this.pending.pop()!;
       const node = this.nodeByPath.get(path);
@@ -1180,7 +1180,7 @@ export class CanvasApp {
       if (node && data) this.scene.ensure(node, data);
       this.uploaded++;
     }
-    this.scene.spendWrites(performance.now() - t0);
+    this.scene.residency.spendWrites(performance.now() - t0);
   }
 
   private frame = (now: number): void => {
@@ -1436,7 +1436,7 @@ export class CanvasApp {
       step = 0;
       await this.lastSource?.ready?.();
       await this.scene.media?.settled();
-      const ready = this.pending.length === 0 && !this.scene.rasterBusy()
+      const ready = this.pending.length === 0 && !this.scene.residency.rasterBusy()
         && !this.scene.detailPending();
       if (ready) return;
       // Workers answer in their own tasks.
@@ -1475,7 +1475,7 @@ export class CanvasApp {
   /** Show what the canvas holds as at rest, nothing marked as changed; see
    *  `Scene.forgetChanges`. */
   forgetChanges(): void {
-    this.scene?.forgetChanges();
+    this.scene?.changes.forgetChanges();
     this.invalidate();
   }
 

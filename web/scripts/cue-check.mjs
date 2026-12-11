@@ -111,7 +111,7 @@ await page.evaluate(() => window.__check.step(2));
 // A file deleted.
 const del = await page.evaluate(async (path) => {
   const app = window.__sanity.app;
-  const layers = app.scene.textures.stats().layers;
+  const layers = app.scene.residency.textures.stats().layers;
   const src = app.lastSource;
   app.relayout({ ...src, entries: src.entries.filter((e) => e.path !== path) });
   // The rest of the panels arriving from the reopen, as the loop would.
@@ -125,7 +125,7 @@ const gone = await page.evaluate(async () => {
   const app = window.__sanity.app;
   await window.__check.step(1);
   await window.__check.step(0);
-  return { leaving: app.scene.leaving.size, layers: app.scene.textures.stats().layers };
+  return { leaving: app.scene.leaving.size, layers: app.scene.residency.textures.stats().layers };
 });
 const after = await shot();
 const redAfter = near(after, target.rect, colours.deleted, 90) - near(before, target.rect, colours.deleted, 90);
