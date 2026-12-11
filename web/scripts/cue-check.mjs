@@ -57,7 +57,7 @@ const colours = await page.evaluate(() => {
 const target = await page.evaluate(async () => {
   const app = window.__sanity.app;
   app.fit(0);
-  window.__check.step(0);
+  await window.__check.step(0);
   const f = [...app.scene.files.values()].filter((x) => !x.node.stub && !x.node.media)
     .sort((a, b) => b.node.w * b.node.h - a.node.w * a.node.h)[0];
   const [x0, y0] = app.cam.worldToScreen(f.node.x, f.node.y);
@@ -68,13 +68,13 @@ const before = await shot();
 
 // Forty lines in the middle replaced by forty from the start: a removal and
 // an addition of the same size, which fits the panel it is in.
-await page.evaluate((path) => {
+await page.evaluate(async (path) => {
   const app = window.__sanity.app;
   const d = app.scene.files.get(path).data;
   const mid = Math.floor(d.lineCount / 2);
   const order = [...Array(d.lineCount).keys()].map((i) => (i >= mid && i < mid + 40 ? i - mid : i));
   app.touch(path, window.__check.payload(d, order));
-  window.__check.step(0.05);
+  await window.__check.step(0.05);
 }, target.path);
 const removing = await shot();
 await page.evaluate(() => window.__check.step(0.3));
@@ -116,15 +116,15 @@ const del = await page.evaluate(async (path) => {
   app.relayout({ ...src, entries: src.entries.filter((e) => e.path !== path) });
   // The rest of the panels arriving from the reopen, as the loop would.
   while (app.pending.length > 0) app.uploadBudget();
-  window.__check.step(0.02);
+  await window.__check.step(0.02);
   return { layers, leaving: app.scene.leaving.size };
 }, target.path);
 const fading = await shot();
 const redWash = near(fading, target.rect, colours.deleted, 90) - near(before, target.rect, colours.deleted, 90);
-const gone = await page.evaluate(() => {
+const gone = await page.evaluate(async () => {
   const app = window.__sanity.app;
-  window.__check.step(1);
-  window.__check.step(0);
+  await window.__check.step(1);
+  await window.__check.step(0);
   return { leaving: app.scene.leaving.size, layers: app.scene.textures.stats().layers };
 });
 const after = await shot();

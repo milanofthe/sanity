@@ -110,10 +110,10 @@ const diff = (a, b) => {
 await page.evaluate(() => {
   const s = window.__sanity.app.scene;
   const stream = s.stream.bind(s);
-  const write = s.textures.write.bind(s.textures);
+  const write = s.write.bind(s);
   let lastStart = 0;
   window.__streamLate = { worst: 0, frames: 0, waiting: 0 };
-  s.textures.write = (...a) => {
+  s.write = (...a) => {
     lastStart = performance.now();
     return write(...a);
   };
@@ -149,7 +149,7 @@ const restRender = (change) => page.evaluate(async (change) => {
       && f.node.x > vx0 && f.node.y > vy0 && f.node.x + f.node.w < vx1 && f.node.y + f.node.h < vy1);
     for (const f of [inView[0], inView[inView.length - 1]]) {
       const order = Array.from({ length: f.data.lineCount }, (_, i) => f.data.lineCount - 1 - i);
-      s.applyData(f, window.__check.payload(f.data, order, true));
+      s.ensure(f.node, window.__check.payload(f.data, order, true));
     }
   } else {
     s.damageRest();

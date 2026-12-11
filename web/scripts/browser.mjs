@@ -158,13 +158,15 @@ function pageHelpers() {
       cancelAnimationFrame(app.raf);
       app.running = true;
     },
-    step(seconds) {
+    async step(seconds) {
       const app = window.__sanity.app;
-      // Every step drawn: a panel's animation advances as it is drawn.
+      // Every step drawn: a panel's animation advances as it is drawn. Each
+      // yields, as a frame does, so what the workers rasterise lands.
       const dt = 1 / 60;
       for (let t = 0; t < seconds - 1e-9; t += dt) {
         app.scene.advance(dt);
         app.scene.render(app.cam, dt);
+        await new Promise((r) => setTimeout(r, 0));
       }
       app.scene.render(app.cam, 0);
     },

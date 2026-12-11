@@ -260,9 +260,8 @@ export class OverviewTextures {
    *  before filling it, so a new occupant cannot see the old one. */
   release(slot: Slot): void {
     const chunk = this.classes[slot.classIdx]?.chunks[slot.chunkIdx];
-    if (!chunk) return;
+    if (!chunk || slot.released) return;
     slot.released = true;
-    if (chunk.free.includes(slot.layer)) return;
     chunk.free.push(slot.layer);
     chunk.live--;
   }

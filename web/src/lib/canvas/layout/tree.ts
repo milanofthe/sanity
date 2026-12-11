@@ -251,8 +251,6 @@ export interface FileNode {
   y: number;
   w: number;
   h: number;
-  /** Slot in the overview texture array, assigned by the renderer. */
-  layer: number;
 }
 
 export interface DirNode {
@@ -501,7 +499,6 @@ function buildTree(entries: FileEntry[]): DirNode {
       y: 0,
       w: 0,
       h: 0,
-      layer: -1,
     });
   }
   return root;
