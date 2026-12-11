@@ -194,7 +194,7 @@ const OPEN_FRAMES = [0, 1, 2, 3, 5, 8];
 let during = 0;
 for (const frames of OPEN_FRAMES) {
   await page.goto(`${base}/?${src}`, { waitUntil: 'commit' });
-  await page.waitForFunction(() => window.__sanity?.app?.scene?.rasterBusy(), null, {
+  await page.waitForFunction(() => window.__sanity?.app?.scene?.residency.rasterBusy(), null, {
     timeout: 180000,
   });
   const busy = await page.evaluate(async (n) => {
@@ -202,7 +202,7 @@ for (const frames of OPEN_FRAMES) {
     const { ui } = await import('/src/lib/state/ui.svelte.ts');
     const { THEMES } = await import('/src/lib/theme.ts');
     const now = document.documentElement.getAttribute('data-theme');
-    const busy = window.__sanity.app.scene.rasterBusy();
+    const busy = window.__sanity.app.scene.residency.rasterBusy();
     ui.setTheme(THEMES.find((t) => t.id !== now).id);
     return busy;
   }, frames);

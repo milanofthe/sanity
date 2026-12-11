@@ -111,7 +111,7 @@ const warm = await page.evaluate(async () => {
   // Through `touch`, the way the watcher reports a write. Setting the clock
   // on the file directly used to work and no longer does: the scene only
   // advances files it knows have something running.
-  app.scene.touch(f.node.path);
+  app.scene.changes.touch(f.node.path);
   app.invalidate();
   app.drawn = 0;
   app.skipped = 0;

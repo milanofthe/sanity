@@ -54,7 +54,7 @@ for (const n of SIZES) {
       for (let i = 0; i < 600; i++) {
         await frames(1);
         streamed += app.scene.stats.streamMs;
-        if (i > 2 && !app.scene.streamPending && !app.scene.tilesPending) break;
+        if (i > 2 && !app.scene.residency.streamPending && !app.scene.farView.tilesPending) break;
       }
       const xs = [];
       for (let i = 0; i < 21; i++) {
@@ -63,7 +63,7 @@ for (const n of SIZES) {
         xs.push(app.scene.stats.cpuMs);
       }
       xs.sort((a, b) => a - b);
-      const d = app.scene.detailStats();
+      const d = app.scene.residency.detailStats();
       return {
         ms: xs[10], streamed, visible: app.scene.stats.visibleFiles,
         detail: d.bytes, detailed: d.files,
@@ -79,7 +79,7 @@ for (const n of SIZES) {
     const k = Math.sqrt(Math.min(1, 1000 / app.layout.files.length));
     const some = await at(fit / k, root.w / 2, root.h / 2);
     const all = await at(fit, root.w / 2, root.h / 2);
-    return { empty, one, some, all, tex: app.scene.textures.stats().bytes, layoutMs: app.freshLayout.ms };
+    return { empty, one, some, all, tex: app.scene.residency.textures.stats().bytes, layoutMs: app.freshLayout.ms };
   });
 
   const f = (x) =>

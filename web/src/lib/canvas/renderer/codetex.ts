@@ -13,22 +13,9 @@
 import { overview } from '$lib/metrics';
 import { rgb } from '$lib/canvas/colour';
 import type { FileData } from '$lib/canvas/data/wire';
-import { OverviewRaster } from './raster';
+import { HEIGHT_CLASSES, OverviewRaster } from './raster';
 import type { RasterLevel, RasterPool } from './rasterpool';
 import { textureBytes, type GL } from './gl';
-
-/**
- * Texel rows per height class. A file lands in the smallest class at least as
- * tall as its line count, capped at the largest.
- *
- * The steps are powers of two one apart, not four: with a factor of four
- * between classes a 400 line file is given 1024 texel rows and wastes three
- * quarters of them, which measured as hundreds of megabytes across a real
- * repository. One texel row per source line is the right resolution because
- * token geometry does not take over until three pixels per line, and lines
- * have to stay distinguishable up to that point.
- */
-export const HEIGHT_CLASSES = [32, 64, 128, 256, 512, 1024, 2048, 4096] as const;
 
 export interface Slot {
   classIdx: number;

@@ -44,7 +44,7 @@ const r = await page.evaluate(async () => {
     go: async (i) => {
       if (shown.length === 0) {
         for (const p of paths) app.touch(p);
-        app.scene.markCreated(paths.slice(0, 5));
+        app.scene.changes.markCreated(paths.slice(0, 5));
       }
       shown.push(i);
     },
