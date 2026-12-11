@@ -1,10 +1,3 @@
-// Run with: npm test
-//
-// The golden byte string is produced by the Rust side:
-//   cargo test -p sanity-core -- --nocapture golden_bytes
-// Both tests build the same fixture, so a change to the format that only lands
-// on one side fails here rather than showing up as garbled code on screen.
-
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -12,7 +5,7 @@ import {
   spanCol, spanKind, spanLen, type FileData,
 } from './wire.ts';
 
-const GOLDEN =
+const GOLDEN_OF_THE_RUST_TEST_GOLDEN_BYTES =
   '53544e5901000000030000000300000003000000010000000000000002000000' +
   '020000000300000' + '00c000000070000' + '000000040100020000003040010480c00004304000';
 
@@ -49,10 +42,10 @@ test('span packing roundtrips at the limits', () => {
   }
 });
 
-test('encoding matches the bytes the Rust encoder produces', () => {
+test('encoding matches the bytes of golden_bytes in crates/sanity-core/src/wire.rs', () => {
   const buf = encodeFile(fixture());
   assert.equal(buf.byteLength, 68, 'encoded length');
-  assert.equal(hex(buf), GOLDEN.replaceAll(' ', ''));
+  assert.equal(hex(buf), GOLDEN_OF_THE_RUST_TEST_GOLDEN_BYTES.replaceAll(' ', ''));
 });
 
 test('decode is the inverse of encode', () => {

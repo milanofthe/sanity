@@ -1,12 +1,14 @@
-// Run with: npm test
-//
-// The same stops as `line_metrics` in crates/sanity-core/src/scan.rs, whose
-// own tests pin `\tx` at width 5 and indent 4. Two implementations of one
-// definition of a column, so both are tested against the same cases.
-
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { expandLines, expandTabs, TAB_WIDTH } from './tabs.ts';
+
+test('the tab stops are those of scan.rs, which measures the columns of the wire format', () => {
+  const scan = readFileSync(new URL('../../../../../crates/sanity-core/src/scan.rs', import.meta.url), 'utf8');
+  const rust = scan.match(/pub const TAB_WIDTH: u32 = (\d+);/);
+  assert.ok(rust, 'scan.rs declares TAB_WIDTH');
+  assert.equal(TAB_WIDTH, Number(rust[1]));
+});
 
 test('a tab advances to the next stop', () => {
   assert.equal(TAB_WIDTH, 4);
@@ -27,9 +29,7 @@ test('a line without tabs comes back unchanged, and as the same string', () => {
   assert.equal(expandTabs(line), line);
 });
 
-test('an expanded index is a column', () => {
-  // The property the renderer depends on: the character at index n is drawn at
-  // column n, which is what the spans refer to.
+test('an expanded index is the column that the spans refer to', () => {
   const raw = '\tCOLOR_RED,';
   const wide = expandTabs(raw);
   assert.equal(wide.indexOf('COLOR_RED'), 4);

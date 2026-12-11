@@ -1,8 +1,7 @@
-// Binary wire format shared between the Rust backend and this renderer.
-// The Rust side in src-tauri/src/wire.rs must stay in sync with these
-// constants and offsets; there is one test on each side asserting the layout.
+const littleEndianTag = (tag: string): number =>
+  [...tag].reduce((word, ch, i) => word | (ch.charCodeAt(0) << (8 * i)), 0) >>> 0;
 
-export const MAGIC = 0x594e5453; // "SNTY" little endian
+export const MAGIC = littleEndianTag('STNY');
 export const VERSION = 1;
 
 /** Token kinds. 4 bits, so 16 slots. Language agnostic on purpose: the
@@ -29,18 +28,24 @@ export const Kind = {
 export type Kind = (typeof Kind)[keyof typeof Kind];
 export const KIND_COUNT = 12;
 
+const SPAN_COL_BITS = 12;
+const SPAN_LEN_BITS = 10;
+const SPAN_KIND_BITS = 4;
+const SPAN_LEN_SHIFT = SPAN_COL_BITS;
+const SPAN_KIND_SHIFT = SPAN_COL_BITS + SPAN_LEN_BITS;
+const SPAN_KIND_MASK = (1 << SPAN_KIND_BITS) - 1;
+
 /** A line may be up to MAX_COLS columns wide; the rest is clipped. Long lines
  *  are an outlier in real code and clipping keeps the span encoding at 32 bit. */
-export const MAX_COLS = 4095;
-export const MAX_SPAN_LEN = 1023;
+export const MAX_COLS = (1 << SPAN_COL_BITS) - 1;
+export const MAX_SPAN_LEN = (1 << SPAN_LEN_BITS) - 1;
 
-// Span packing: col in bits 0..11, len in bits 12..21, kind in bits 22..25.
 export const packSpan = (col: number, len: number, kind: Kind): number =>
-  (col & 0xfff) | ((len & 0x3ff) << 12) | ((kind & 0xf) << 22);
+  (col & MAX_COLS) | ((len & MAX_SPAN_LEN) << SPAN_LEN_SHIFT) | ((kind & SPAN_KIND_MASK) << SPAN_KIND_SHIFT);
 
-export const spanCol = (s: number): number => s & 0xfff;
-export const spanLen = (s: number): number => (s >>> 12) & 0x3ff;
-export const spanKind = (s: number): Kind => ((s >>> 22) & 0xf) as Kind;
+export const spanCol = (s: number): number => s & MAX_COLS;
+export const spanLen = (s: number): number => (s >>> SPAN_LEN_SHIFT) & MAX_SPAN_LEN;
+export const spanKind = (s: number): Kind => ((s >>> SPAN_KIND_SHIFT) & SPAN_KIND_MASK) as Kind;
 
 /** Change state of a line, derived from git diff plus the live watcher. */
 export const LineState = {

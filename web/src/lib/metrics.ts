@@ -151,6 +151,95 @@ export const columns = {
 } as const;
 
 /**
+ * Share of a file's lines that its preferred column width holds unwrapped, the
+ * width its panel is sized for. The maximum is set by a single outlier: on
+ * generated repositories the widest line ran three times the median, so two
+ * thirds of a panel sized to it was blank. `width_percentile` in
+ * src-tauri/src/lib.rs uses the same share for real files.
+ */
+export const PANEL_WIDTH_SHARE = 0.9;
+
+/**
+ * Bounds of the canvas proportion, width over height, which otherwise follows
+ * the window, and the proportion without a window. Swept from 1.0 to 3.0 on a
+ * 989 file repository, the fill stayed between 95.8 and 96.6 percent and the
+ * mean panel aspect between 1.24 and 1.41, so the bounds only keep a very tall
+ * or very wide window from stacking the project into a ribbon.
+ */
+export const ROOT_ASPECT = { min: 0.8, max: 3.2, fallback: 16 / 9 } as const;
+
+/**
+ * The fitting loop of the layout.
+ *
+ * `passes` caps the loop, which stops as soon as nothing misfits. The worst
+ * case in scripts/layout-check.mjs, 800 files of twelve lines across 87
+ * directories, settles on pass 32 in 8 ms, and a realistic repository takes
+ * three to thirteen.
+ *
+ * `nudge` is the factor a misfitting panel gets on top of the area it asked
+ * for, without which a panel whose need equals its area gets the same slot
+ * back. A preference gets no nudge: with it, a panel that stayed crowded for
+ * ten passes came out with 1.06^10 = 1.79 times its area, and the short files
+ * of pathsim took 34 percent of the canvas for 24 percent of the lines.
+ */
+export const fitting = { passes: 40, nudge: 1.06 } as const;
+
+/**
+ * When a layout carried over from the one before is kept.
+ *
+ * `aspectSlack` is how much worse a shape a carried row may have than the row
+ * a fresh layout lays in its place, and `aspectFine` a shape that a carried
+ * row keeps whatever the fresh one is. Relative alone, the check laid rows of
+ * 2.5 to 1 fresh because a fresh row came out at 1.6. Measured as stretch
+ * against panels moved over 200 changes on pathsim, rapidfem and rslab, 1.5
+ * and 3 held the 95th percentile stretch at 3.2, 4.2 and 8.5 against 17.9, 9.8
+ * and 30.3 without the check, and moved as many panels per step as before,
+ * 1.5, 0.8 and 5.5 percent.
+ *
+ * `aspectLoose` is the pair while a folder fills in, whose rows were cut for
+ * estimates. Laying a row fresh then jumped a third of the canvas in a test
+ * where every estimate was a fifth off. On sane, rapidmesh, fastsim and
+ * pathsim the opening moved no more with the loose pair, and the first
+ * relayout after it moved at most 0.4 percent of the canvas.
+ *
+ * `fillSlack`, `bloatSlack` and `stretchSlack` are how much less fill, more
+ * bloat and more stretch at the 95th percentile the carried layout may have
+ * than a fresh one before the fresh one is taken. The stretch is a net under
+ * the row check, which keeps a carried layout within about twice the stretch
+ * of a fresh one (rslab, 8.5 against 4.3 over 200 changes). Without either,
+ * pathsim drifted to 18 against 2.8.
+ *
+ * `referenceDrift` is the share of files and of lines by which the project
+ * may move from the one a fresh reference layout was taken of, and
+ * `referenceUses` how many relayouts it serves, before a fresh layout is
+ * computed again. A fresh layout costs six times a carried one, 485 ms against
+ * 83 at 20,000 files.
+ */
+export const carry = {
+  aspectSlack: 1.5,
+  aspectFine: 3,
+  aspectLoose: [3, 6],
+  fillSlack: 0.02,
+  bloatSlack: 1.15,
+  stretchSlack: 3,
+  referenceDrift: 0.02,
+  referenceUses: 25,
+} as const;
+
+/**
+ * Size of the panel of a picture.
+ *
+ * A picture asks for the width of `pixelShare` of its pixels at its
+ * proportion, at most `maxCols` characters, one code column, and at most
+ * `maxLines` lines tall. Sized by area alone, a 4000 by 2000 render came out
+ * 2992 wide, six columns and larger than most source files of the project.
+ * The width ceiling binds from about a megapixel up. Without the height
+ * ceiling, a phone screenshot of one part wide to two parts tall came out 78
+ * lines tall at 75 columns. `minLines` is the floor on its height.
+ */
+export const picture = { pixelShare: 1 / 3, maxCols: 75, minLines: 3, maxLines: 45 } as const;
+
+/**
  * Animation timings, in seconds.
  *
  * `flash` is how long the panel flash lasts, and `markHold` and `markFade` how
