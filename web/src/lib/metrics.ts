@@ -532,3 +532,45 @@ export const REST_QUIET_MS = 150;
  *          token colour that a bar was drawn in before
  */
 export const BAR_INK = 0.68;
+
+/**
+ * Pixels per line over which the overview texture hands over to the token
+ * bars, and the token bars to the text.
+ *
+ * The bands are wide, because a narrow band reads as a switch rather than a
+ * transition. Token bars stay crisp down to about two pixels per line, so
+ * giving them up at three threw away the sharpest thing on screen.
+ *
+ * Text starts at four pixels per line and is fully up at six. The band was
+ * walked down from twelve to seventeen in three steps, each guess too cautious
+ * in the same direction. The question is not when glyphs look good but when
+ * they beat bars, and a soft word beats a sharp bar almost at once, since the
+ * bar only stands in for the word. A wide band is also a long stretch where
+ * neither picture is fully there, so the band is two pixels rather than five.
+ * Four is the floor: below it the em box is under three and a half pixels, and
+ * glyphs cannot be told from noise.
+ *
+ * Where a hand-over belongs is settled by moving the numbers while watching,
+ * so `?lod=tokensFrom,tokensTo,textFrom,textTo` overrides them and the status
+ * bar shows the values in effect.
+ */
+export const LOD_BANDS = { tokensFrom: 1.8, tokensTo: 3.2, textFrom: 4, textTo: 6 } as const;
+
+/**
+ * Height of a token bar as a share of the line before the text arrives.
+ *
+ * Measured as the mean luminance of the panel from 1.4 to 4.4 pixels per line,
+ * which is the whole hand-over from the overview texture:
+ *
+ *   0.68   58.7 down to 49.5, a spread of 9.2, and it stays low: the bars are
+ *          visibly thinner than the texture they replace
+ *   1.00   58.3 to 61.4, a spread of 9.4, overshooting the other way once the
+ *          texture is gone
+ *   0.78   58.7 to 51.9, a spread of 6.8, the flattest of the three
+ *
+ * A flat line cannot be reached: a bar covers the width of its token exactly,
+ * the texture spreads it over 128 texels per panel, and the two never carry
+ * the same ink. What is minimised is how much the picture changes while the
+ * zoom is turned.
+ */
+export const SPAN_BAR_FILL = 0.78;

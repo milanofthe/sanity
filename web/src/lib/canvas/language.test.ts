@@ -1,18 +1,23 @@
-// Run with: npm test
-
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FAMILY_COUNT, Family, familyColours, familyOf, familyTints } from './language.ts';
+import { readFileSync } from 'node:fs';
+import {
+  FAMILY_COUNT, Family, LANGUAGE_IDS, familyColours, familyOf, familyTints,
+} from './language.ts';
+
+const L = LANGUAGE_IDS;
+
+test('LANGUAGE_IDS are the ids of the registry in crates/sanity-core/src/lang.rs', () => {
+  const rust = readFileSync(new URL('../../../../crates/sanity-core/src/lang.rs', import.meta.url), 'utf8');
+  const registry = new Map<string, number>();
+  for (const m of rust.matchAll(/id: (\d+),\s*name: "(\w+)"/g)) registry.set(m[2], Number(m[1]));
+  for (const m of rust.matchAll(/^\s*\((\d+), "(\w+)", &\[/gm)) registry.set(m[2], Number(m[1]));
+  assert.deepEqual(Object.fromEntries([...registry].sort((a, b) => a[1] - b[1])), LANGUAGE_IDS);
+});
 
 test('every language in the registry has a family', () => {
-  // Ids 1 to 24, which is what crates/sanity-core/src/lang.rs defines. A gap
-  // here would show up as a file drawn in the unclaimed colour, which looks
-  // like a missing grammar rather than a missing table entry.
-  for (let id = 1; id <= 24; id++) {
-    assert.ok(
-      familyOf(id) < FAMILY_COUNT - 1,
-      `language ${id} falls through to the unclaimed colour`,
-    );
+  for (const [name, id] of Object.entries(LANGUAGE_IDS)) {
+    assert.ok(familyOf(id) < FAMILY_COUNT - 1, `${name} falls through to the unclaimed colour`);
   }
 });
 
@@ -22,16 +27,14 @@ test('a file no grammar claimed takes the unclaimed colour', () => {
 });
 
 test('related languages share a colour and unrelated ones do not', () => {
-  // The distinction that matters at a distance: source from configuration
-  // from prose.
-  assert.equal(familyOf(3), familyOf(5), 'typescript and javascript');
-  assert.equal(familyOf(6), familyOf(7), 'c and cpp');
-  assert.equal(familyOf(9), familyOf(11), 'json and yaml');
-  assert.equal(familyOf(20), familyOf(14), 'php and html');
-  assert.equal(familyOf(21), familyOf(9), 'xml and json');
-  assert.equal(familyOf(23), familyOf(24), 'java and kotlin');
-  assert.notEqual(familyOf(1), familyOf(9), 'rust and json');
-  assert.notEqual(familyOf(12), familyOf(1), 'markdown and rust');
+  assert.equal(familyOf(L.typescript), familyOf(L.javascript), 'typescript and javascript');
+  assert.equal(familyOf(L.c), familyOf(L.cpp), 'c and cpp');
+  assert.equal(familyOf(L.json), familyOf(L.yaml), 'json and yaml');
+  assert.equal(familyOf(L.php), familyOf(L.html), 'php and html');
+  assert.equal(familyOf(L.xml), familyOf(L.json), 'xml and json');
+  assert.equal(familyOf(L.java), familyOf(L.kotlin), 'java and kotlin');
+  assert.notEqual(familyOf(L.rust), familyOf(L.json), 'rust and json');
+  assert.notEqual(familyOf(L.markdown), familyOf(L.rust), 'markdown and rust');
 });
 
 test('the colour array covers every family and ends with the dim one', () => {
@@ -42,15 +45,12 @@ test('the colour array covers every family and ends with the dim one', () => {
   for (let i = 0; i < FAMILY_COUNT - 1; i++) {
     assert.equal(colours[i], data[i], `family ${i}`);
   }
-  // Every family index the table can produce has to land inside the array.
   for (let id = 0; id <= 25; id++) {
     assert.ok(colours[familyOf(id)] !== undefined, `id ${id}`);
   }
 });
 
 test('a palette with fewer hues than families still covers them', () => {
-  // The sanity theme's data slots are values rather than hues, and a theme
-  // could define fewer. Wrapping is better than an undefined colour.
   const colours = familyColours([0xaa0000, 0x00aa00], 0x0a0a0a);
   assert.equal(colours.length, FAMILY_COUNT);
   for (const c of colours) assert.equal(typeof c, 'number');
@@ -66,15 +66,10 @@ test('the family enum and the count agree', () => {
 
 test('a tint holds its family hue and the texture luminance', () => {
   const tints = familyTints([0x6699cc]);
-  // What the shader computes is the tint vector times the texel's luminance.
-  // A texel at luminance L has to come back at L, in the family's own hue:
-  // that is the whole property, and it is what keeps the canvas at its
-  // exposure while the colour changes.
   for (const lum of [0.05, 0.2, 0.5]) {
     const out = [tints[0] * lum, tints[1] * lum, tints[2] * lum];
     const got = 0.2126 * out[0] + 0.7152 * out[1] + 0.0722 * out[2];
     assert.ok(Math.abs(got - lum) < 1e-6, `luminance ${lum} came back as ${got}`);
-    // And the hue is unchanged: the channels keep their ratios.
     assert.ok(Math.abs(out[2] / out[0] - 0xcc / 0x66) < 1e-6, 'the hue moved');
   }
 });

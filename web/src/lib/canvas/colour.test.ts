@@ -1,5 +1,3 @@
-// Run with: npm test
-
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -35,8 +33,6 @@ test('a colour can be set to a luminance in either direction', () => {
 });
 
 test('setting a luminance keeps a hue recognisable', () => {
-  // Red darkened stays red. Without the two directions it would either clip to
-  // white or wash out.
   const dark = rgb(atLuminance(RED, 0.1));
   assert.ok(dark[0] > dark[1] && dark[0] > dark[2], 'still red');
   const light = rgb(atLuminance(RED, 0.8));
@@ -44,8 +40,6 @@ test('setting a luminance keeps a hue recognisable', () => {
 });
 
 test('mixToward does not change how light something is', () => {
-  // The property it exists for: a directory tint takes a hue without the frame
-  // getting brighter than the background.
   const base = CHARCOAL;
   for (const target of [NEAR_WHITE, RED, 0x3aa0ff]) {
     for (const amount of [0.2, 0.55, 1]) {
@@ -63,9 +57,6 @@ test('mixToward at zero is the base itself', () => {
 });
 
 test('a band is visible whatever the change colour is', () => {
-  // The failure this replaces: a near white added colour on a charcoal panel
-  // gave a band with no contrast at all, because the luminance was matched to
-  // the panel before mixing. Every colour has to produce a visible band.
   for (const change of [NEAR_WHITE, RED, 0x33cc55, CHARCOAL]) {
     const band = bandColour(CHARCOAL, change, 0.4);
     const step = luminance(band) - luminance(CHARCOAL);
@@ -74,15 +65,10 @@ test('a band is visible whatever the change colour is', () => {
 });
 
 test('a band never blows out, so the code on it stays readable', () => {
-  // The other failure: pure red at a raised luminance is still fully
-  // saturated red, and a band of it swallows the text. Saturation and
-  // brightness are different things and both have to be held down.
   for (const change of [RED, 0x00ff00, 0xffff00, NEAR_WHITE]) {
     const band = bandColour(CHARCOAL, change, 0.4);
     const step = luminance(band) - luminance(CHARCOAL);
     assert.ok(step < 0.2, `${change.toString(16)} produced a step of ${step.toFixed(3)}`);
-    // And it has to stay nearer the panel than the code drawn on it, which in
-    // every theme here is well above half.
     assert.ok(luminance(band) < 0.45, `${change.toString(16)} reached ${luminance(band)}`);
   }
 });
@@ -98,7 +84,6 @@ test('a band on a light panel goes darker, with no second rule', () => {
 });
 
 test('a band keeps the change colour apart from another', () => {
-  // Removal and addition have to be told apart at a glance, on any panel.
   for (const panel of [CHARCOAL, PAPER]) {
     const del = rgb(bandColour(panel, RED, 0.35));
     const add = rgb(bandColour(panel, 0x33cc55, 0.35));
@@ -119,8 +104,6 @@ test('band strength is monotonic and bounded', () => {
 });
 
 test('a stronger band is further from the panel than a weaker one', () => {
-  // What the animation relies on: the change starts strong and settles to the
-  // standing mark, and that has to be a visible difference.
   const standing = luminance(bandColour(CHARCOAL, RED, 0.12));
   const changing = luminance(bandColour(CHARCOAL, RED, 0.4));
   assert.ok(changing > standing + 0.01, `${changing} should be well above ${standing}`);
