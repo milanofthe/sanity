@@ -13,6 +13,7 @@
 //              twice, but a hole or an offset is far outside that.
 //   cost       a frame at rest costs next to nothing, which is the point.
 import { base, canvasShot, launch, meanDifference, pixelDiff, settled, withPageHelpers } from './browser.mjs';
+import { UPLOAD_BUDGET_MS } from '../src/lib/metrics.ts';
 
 const FILES = Number(process.env.SANITY_FAR_FILES ?? 10000);
 
@@ -30,16 +31,25 @@ const MOVING_LIMIT = 12;
 /** Milliseconds a frame at rest may cost, against 5.3 drawing every panel. */
 const REST_MS = 1.0;
 
-const SCENE_STREAM_BUDGET_MS = 4;
-const WEBKIT_CLOCK_RESOLUTION_MS = 1;
-const STREAM_LATE_LIMIT_MS = SCENE_STREAM_BUDGET_MS + 2 * WEBKIT_CLOCK_RESOLUTION_MS;
-
 const browser = await launch();
 const page = await browser.newPage({ viewport: { width: 1600, height: 1000 }, deviceScaleFactor: 2 });
 await withPageHelpers(page);
 await page.goto(`${base}/?files=${FILES}&lines=100`, { waitUntil: 'load' });
 await page.waitForFunction(() => Boolean(window.__sanity?.app?.layout), null, { timeout: 600000 });
 await settled(page, 600000);
+
+const clockStep = await page.evaluate(() => {
+  const steps = [];
+  let was = performance.now();
+  while (steps.length < 101) {
+    const now = performance.now();
+    if (now === was) continue;
+    steps.push(now - was);
+    was = now;
+  }
+  return steps.sort((a, b) => a - b)[50];
+});
+const STREAM_LATE_LIMIT_MS = UPLOAD_BUDGET_MS + 2 * clockStep;
 
 /** The same view drawn three ways: live, far at rest, far while moving. */
 const shot = async (mode) => {
@@ -189,7 +199,8 @@ report(
 report(
   late.frames > 0 && late.worst <= STREAM_LATE_LIMIT_MS,
   `the last write of a frame starts at most ${late.worst.toFixed(1)} ms into its streaming,`
-    + ` over ${late.frames} frames with up to ${late.waiting} panels waiting`,
+    + ` over ${late.frames} frames with up to ${late.waiting} panels waiting, against a budget of`
+    + ` ${UPLOAD_BUDGET_MS} ms and a clock step of ${clockStep.toFixed(3)} ms`,
 );
 
 await browser.close();
