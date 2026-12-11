@@ -1,28 +1,4 @@
 <script lang="ts">
-	// A miniature of the canvas in one theme: the ground, a directory frame
-	// with its name, and two panels, each with a header, line numbers, code
-	// in the token colours, and a line added and a line removed.
-	//
-	// Three colour chips were what the first version replaced, and they could
-	// not answer the question anyone picking a theme has: not "which three
-	// colours" but "what does my code look like in it". This is the second
-	// version: the first was a strip three times wider than tall with one
-	// panel of bars in it, too flat to show a layout and without the two
-	// colours a change is drawn in, which are the ones this app is watched for.
-	//
-	// It works because the theme blocks in tokens.css are written as
-	// `[data-theme='x']` rather than `:root[data-theme='x']`, so setting the
-	// attribute on this element resolves every token inside it to that theme
-	// without touching the app's own.
-	//
-	// With one catch, which cost a round: only the properties each theme block
-	// declares itself re-resolve here. The derived aliases in `:root`, such as
-	// `--panel-bg: var(--bg-panel)`, are substituted where they are declared
-	// and inherited as the finished colour, so a nested context gets the active
-	// theme's value however its own `data-theme` reads. Every light preview
-	// came out with a dark panel that way. So this uses the source properties,
-	// `--bg-panel` and `--bg-inset`, and theme-check asserts per preview that
-	// the panel in it is that theme's panel.
 	let {
 		theme,
 		width = 144,
@@ -30,9 +6,6 @@
 	}: { theme: string; width?: number; height?: number } = $props();
 
 	type Seg = [number, string];
-	/** A line: its indent as a fraction of the panel, its segments as width
-	 *  and token, and a change band on it if any. Fixed, so two previews next
-	 *  to each other differ only by their colours. */
 	type Line = { indent: number; segs: Seg[]; band?: 'added' | 'deleted' };
 
 	const WIDE: Line[] = [
@@ -159,8 +132,6 @@
 		height: var(--sp-0);
 		flex: none;
 	}
-	/* The two colours a change is drawn in, as a band across the line the
-	   way the canvas draws one: a step of the panel towards the colour. */
 	.line.added {
 		background: color-mix(in srgb, var(--added) 45%, var(--bg-panel));
 	}

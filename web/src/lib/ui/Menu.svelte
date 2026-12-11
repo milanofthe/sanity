@@ -1,15 +1,9 @@
 <script lang="ts">
-	// A toolbar dropdown: a framed sheet anchored under its trigger, closing on
-	// outside click or Escape. One implementation for every toolbar menu, so
-	// they cannot drift apart in width, padding or dismiss behaviour.
 	import type { Snippet } from 'svelte';
 	import Icon from './Icon.svelte';
 	import { dismiss } from './dismiss';
 	import TextButton from './TextButton.svelte';
 
-	// `open` is controlled rather than bound: the toolbar keeps at most one
-	// menu open, and that rule belongs to whoever owns the set, not to each
-	// menu individually.
 	let {
 		open = false,
 		label,
@@ -22,8 +16,6 @@
 		open?: boolean;
 		label: string;
 		width?: string;
-		/** The sheet spans the window under the toolbar, for a phone, where
-		 *  anything anchored under its trigger would run off the screen. */
 		full?: boolean;
 		ontoggle?: () => void;
 		onclose?: () => void;

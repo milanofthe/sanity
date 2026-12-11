@@ -16,3 +16,8 @@ reason = "It records two engine faults that make the 2D copy necessary, and no p
 check = "comment"
 match = '^web/src/lib/tokens\.css: .*Packages/Color Scheme - Default'
 reason = "Sublime Text ships its default colour schemes only inside the application, so the source of these verbatim values has no public URL to link."
+
+[[reported]]
+check = "comment"
+match = '^web/src/lib/state/ui\.svelte\.ts: .*/\* WebKitGTK composites a view transition'
+reason = "It records why the theme change skips the view transition on Linux, a WebKitGTK crash for which no public bug report was found to link."

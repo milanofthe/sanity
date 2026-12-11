@@ -1,16 +1,9 @@
-/* Global chrome styles. Everything references tokens.css; no literal colour,
-   size or font appears below this line. */
-
 @import './tokens.css';
 
 * {
 	box-sizing: border-box;
 }
 
-/* Every button in the interface is a surface with text on it: a menu trigger,
-   a row in a menu, a segment of a control. None of them wants the browser's
-   button, so the reset lives here rather than three times over in the
-   components that were each undoing it. */
 button {
 	margin: 0;
 	padding: 0;
@@ -43,28 +36,13 @@ body {
 #app {
 	display: grid;
 	grid-template-rows: var(--toolbar-h) 1fr var(--statusbar-h);
-	/* The implicit column would otherwise be sized to max-content, and the
-	   status bar sets its groups to nowrap. So a longer number in the status
-	   bar widened the grid past the window, the canvas stretched with it, and
-	   the canvas aspect, which the layout follows, ended up depending on the
-	   length of a text string. Measured: the canvas went from 962 to 1051
-	   pixels wide across two relayouts of the same project, which relaid out
-	   every panel and re-uploaded 700 textures for nothing. */
+	/* A bare 1fr has an automatic minimum, so nowrap text in the status bar widened the canvas:
+	   https://www.w3.org/TR/css-grid-1/#valdef-flex-fr */
 	grid-template-columns: minmax(0, 1fr);
 	width: 100%;
 	height: 100%;
 	overflow: hidden;
 }
-
-/* Panel and directory labels are drawn by the renderer in world space, so
-   they scale with what they label. There are deliberately no styles for them
-   here: the global `.label` rules that used to position the DOM overlay
-   survived the switch and, being unscoped, applied to every element in the app
-   with that class name. They pulled each menu item's label out of its own row
-   and stacked all of them at the top of the dropdown. Global class names for
-   app-specific elements are the hazard; components own their own. */
-
-/* --- scrollbars: square, in border colour, matching the rest of the UI --- */
 
 @supports not selector(::-webkit-scrollbar) {
 	* {
@@ -88,12 +66,6 @@ body {
 	background: var(--bg);
 }
 
-/* A sheet appearing: a menu, the context menu, a dialog. Faded in and slid
-   the width of the smallest gap down into place, at a control's pace, so it
-   reads as coming out of what opened it rather than being there all at once.
-   It goes without motion: a menu closing is dismissed, and anything that
-   lingers after the click is in the way. One animation for all of them, so
-   they cannot drift apart. */
 @keyframes sheet-in {
 	from {
 		opacity: 0;
@@ -111,9 +83,6 @@ body {
 	}
 }
 
-/* The theme changing: the window as it was fades into the window as it is,
-   canvas included; see ui.setTheme. Twice a control's pace, because the whole
-   window changing at that pace reads as a cut. */
 ::view-transition-old(root),
 ::view-transition-new(root) {
 	animation-duration: calc(2 * var(--dur-2));

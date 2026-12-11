@@ -1,14 +1,4 @@
 <script lang="ts">
-	// A switch: a track the knob sits in, left for off and right for on.
-	//
-	// Next to Toggle rather than replacing it. A checkbox says "this item is
-	// selected", which is what a list of choices needs; a switch says "this is
-	// on or off", which is what a setting that changes the canvas is. The two
-	// read differently at a glance and the difference is worth keeping.
-	//
-	// Square, like the logo and like Toggle's box: the theme has one corner
-	// radius and it is small, so a pill would be the one rounded thing in the
-	// interface.
 	let {
 		checked = $bindable(false),
 		label = '',
@@ -18,8 +8,6 @@
 		checked?: boolean;
 		label?: string;
 		disabled?: boolean;
-		/** For a switch whose state lives somewhere else, where binding would
-		 *  write it in two places. */
 		onchange?: (on: boolean) => void;
 	} = $props();
 </script>
@@ -66,7 +54,6 @@
 		position: absolute;
 		top: var(--sep-w);
 		left: var(--sep-w);
-		/* The track less its border and the travel, so the knob is square. */
 		width: calc(var(--h-mark) - 4 * var(--sep-w));
 		height: calc(var(--h-mark) - 4 * var(--sep-w));
 		background: var(--text-faint);
@@ -78,10 +65,6 @@
 	}
 	.on .knob {
 		background: var(--on-accent);
-		/* The inner width, less the knob and a border's width of gap on each
-		   side: the same gap on the right when on as on the left when off. The
-		   borders cancel out, which is why it is the track's width less its
-		   height. It had two borders more, and the knob sat on the frame. */
 		transform: translateX(calc(var(--w-switch) - var(--h-mark)));
 	}
 	input:focus-visible + .track {

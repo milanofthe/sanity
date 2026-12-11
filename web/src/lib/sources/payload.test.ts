@@ -1,11 +1,3 @@
-// Run with: npm test
-//
-// The golden blob comes from the Rust side:
-//   cargo test -p sanity -- --nocapture payload_golden
-// If the two ever disagree on the header layout, every file in the repo would
-// decode as another file's bytes, which is the kind of bug that looks like a
-// renderer problem for a day.
-
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { unpack } from './payload.ts';
@@ -20,7 +12,7 @@ const fromHex = (hex: string): ArrayBuffer => {
   return bytes.buffer;
 };
 
-test('unpacks the blob the Rust packer produces', () => {
+test('unpacks the blob that payload_golden in src-tauri packs', () => {
   const map = unpack(fromHex(GOLDEN));
   assert.deepEqual([...map.keys()], ['src/a.rs', 'b.ts', 'c/d/e.py']);
   assert.deepEqual([...new Uint8Array(map.get('src/a.rs')!)], [1, 2, 3, 4]);
@@ -29,7 +21,6 @@ test('unpacks the blob the Rust packer produces', () => {
 });
 
 test('an empty repo unpacks to nothing', () => {
-  // Header is the two-byte JSON array `[]`.
   const empty = fromHex('020000000000000' + '05b5d');
   assert.equal(unpack(empty).size, 0);
 });
@@ -42,7 +33,6 @@ test('a truncated blob is rejected rather than silently short', () => {
 
 test('a count that disagrees with the index is rejected', () => {
   const bytes = new Uint8Array(fromHex(GOLDEN));
-  // Claim four entries where the index lists three.
   new DataView(bytes.buffer).setUint32(4, 4, true);
   assert.throws(() => unpack(bytes.buffer), /header says 4/);
 });

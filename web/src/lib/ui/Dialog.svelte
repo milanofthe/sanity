@@ -1,8 +1,4 @@
 <script lang="ts">
-	// A sheet in the middle of the window over a dimmed canvas, for a task that
-	// needs a few settings and then runs: the video export. Closes on Escape
-	// and on a click beside it, unless `busy`, when what it started is still
-	// running and closing would hide the only way to stop it.
 	import type { Snippet } from 'svelte';
 
 	let {
@@ -18,7 +14,6 @@
 		busy?: boolean;
 		onclose?: () => void;
 		children: Snippet;
-		/** The buttons along the bottom, right aligned. */
 		actions?: Snippet;
 	} = $props();
 

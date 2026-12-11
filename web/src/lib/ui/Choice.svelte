@@ -1,11 +1,4 @@
 <script lang="ts">
-	// One of a grid of choices, each a picture with its name under it: the
-	// themes, where what is being chosen is how something looks and the
-	// picture is the answer.
-	//
-	// A cell rather than a menu row: rows stack, and eight previews stacked
-	// were a column taller than the window with each picture a strip too flat
-	// to show a layout in.
 	import type { Snippet } from 'svelte';
 	import Icon from './Icon.svelte';
 

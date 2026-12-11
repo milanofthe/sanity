@@ -1,11 +1,7 @@
 <script lang="ts">
-	// A titled group inside a Menu, with a rule above it.
 	import type { Snippet } from 'svelte';
 	let {
 		title = '',
-		/** Leave the title as written. Section headings are upper-cased for the
-		 *  usual reason, but a file name is case sensitive and upper-casing it
-		 *  shows something that is not the name. */
 		verbatim = false,
 		children
 	}: { title?: string; verbatim?: boolean; children: Snippet } = $props();

@@ -1,9 +1,4 @@
 <script lang="ts">
-	// The View menu: how the canvas draws what the Files menu lets through.
-	//
-	// It used to be the bottom of the file type table, which put settings for
-	// the whole canvas under a list of file types, and by the time there were
-	// five of them the menu was taller than a laptop screen was useful for.
 	import MenuSection from '$lib/ui/MenuSection.svelte';
 	import Switch from '$lib/ui/Switch.svelte';
 	import { history } from '$lib/state/history.svelte';
@@ -42,7 +37,6 @@
 {/if}
 
 <style>
-	/* One row each, at the height and padding of every other row in a menu. */
 	.options {
 		font-family: var(--font-ui);
 		font-size: var(--fs-s);

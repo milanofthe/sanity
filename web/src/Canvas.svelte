@@ -1,14 +1,10 @@
 <script lang="ts">
-	// Mounts the WebGL canvas and nothing else. Every rendering concern lives
-	// in lib/canvas; this component only owns the two elements and the
-	// lifecycle, so the renderer never learns that Svelte exists.
 	import { onMount } from 'svelte';
 	import { CanvasApp, type CanvasStats, type LaidOutTree } from '$lib/canvas/app';
 
 	let { app = $bindable(), onstats, onhover, onopenfile, oncontextmenu, oncontext, onlayout }: {
 		app?: CanvasApp;
 		onstats?: (s: CanvasStats) => void;
-		/** The GPU took the context away, or gave it back. */
 		oncontext?: (lost: boolean) => void;
 		onhover?: (path: string | null) => void;
 		onopenfile?: (path: string) => void;
