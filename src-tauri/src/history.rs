@@ -1,37 +1,27 @@
-//! The history ticker's side of the backend: the commits, and a step between
-//! any two states of the folder, as a batch the frontend plays like a save.
-//! See `sanity_core::history`.
-
 use std::collections::HashMap;
 use std::sync::Mutex;
 
 use sanity_core::history::{self, Commit, Side, Source};
 use sanity_core::scan;
-use sanity_core::wire::{encode, FLAG_BINARY};
+use sanity_core::wire::encode;
 use serde::Serialize;
 use tauri::ipc::Response;
 use tauri::State;
 
-use crate::{file_info, pack_payloads, AppState, FileInfo, Locked};
+use crate::constants::HISTORY_CACHE_BYTES;
+use crate::{blob_version, file_info, framed, has_panel, AppState, FileInfo, Locked};
 
-/// Payloads of blobs already read, by blob id.
-///
-/// The same version of a file turns up in many commits, and a ticker is
-/// stepped back and forth over the same stretch: keyed by content rather than
-/// by path and commit, a second visit reads nothing and tokenises nothing.
-/// Bounded by bytes and emptied when full, which for a cache whose entries are
-/// all equally likely to come back is as good as anything cleverer.
 #[derive(Default)]
 pub struct BlobCache {
     held: Mutex<Cached>,
 }
 
-/// The payloads and rows by blob id, and the bytes they take.
-type Cached = (HashMap<String, (FileInfo, Vec<u8>)>, usize);
+#[derive(Default)]
+struct Cached {
+    by_blob: HashMap<String, (FileInfo, Vec<u8>)>,
+    bytes: usize,
+}
 
-const CACHE_BYTES: usize = 256 * 1024 * 1024;
-
-/// The commits along the first parent, newest first.
 #[tauri::command]
 pub async fn history_log(
     skip: usize,
@@ -45,12 +35,6 @@ pub async fn history_log(
     Ok(history::commits(&root, skip, limit))
 }
 
-/// What the canvas has to change to go from `from` to `to`, each a commit or
-/// `None` for the working tree.
-///
-/// Laid out as a small JSON header, the rows of the files that changed and the
-/// paths that are gone, followed by the payloads in the format
-/// `scan_next` uses: `[u32 header length][header][payloads]`.
 #[tauri::command]
 pub async fn history_step(
     from: Option<String>,
@@ -68,23 +52,19 @@ pub async fn history_step(
     pack(&rows, &step.removed, &payloads)
 }
 
-/// Rows, and payloads by path.
 type Contents = (Vec<FileInfo>, Vec<(String, Vec<u8>)>);
 
-/// Rows and payloads for paths whose contents are a blob or the disk,
-/// through the cache.
 fn contents(
     state: &State<'_, AppState>,
     root: &std::path::Path,
     changed: &[(String, Source)],
 ) -> Result<Contents, String> {
-    // What the cache does not have, read in one go.
     let missing: Vec<String> = {
         let cache = state.history.held.locked();
         changed
             .iter()
             .filter_map(|(_, s)| match s {
-                Source::Blob(id) if !cache.0.contains_key(id) => Some(id.clone()),
+                Source::Blob(id) if !cache.by_blob.contains_key(id) => Some(id.clone()),
                 _ => None,
             })
             .collect()
@@ -98,32 +78,27 @@ fn contents(
         let repo = state.repo.locked();
         for (path, source) in changed {
             let got = match source {
-                // The working tree as the backend holds it, which the watcher
-                // keeps current.
                 Source::Disk => repo.held.get(path).map(|h| (h.row.clone(), h.payload.clone())),
                 Source::Blob(id) => {
-                    if let Some((row, payload)) = cache.0.get(id) {
+                    if let Some((row, payload)) = cache.by_blob.get(id) {
                         Some((FileInfo { path: path.clone(), ..row.clone() }, payload.clone()))
                     } else if let Some(bytes) = read.get(id) {
                         let (data, info) =
                             scan::data_from_bytes(path, bytes, bytes.len() as u64, 0);
-                        // Skipped as the scan skips it: binary and not a picture.
-                        if data.flags & FLAG_BINARY != 0 && info.media.is_none() {
+                        if !has_panel(&data, &info) {
                             None
                         } else {
                             let mut row = file_info(path, &data, &info);
-                            // A picture out of the history is the blob, not
-                            // the file on disk; see `FileInfo::version`.
                             if row.media.is_some() {
-                                row.version = Some(format!("blob:{id}"));
+                                row.version = Some(blob_version(id));
                             }
                             let payload = encode(&data);
-                            if cache.1 + payload.len() > CACHE_BYTES {
-                                cache.0.clear();
-                                cache.1 = 0;
+                            if cache.bytes + payload.len() > HISTORY_CACHE_BYTES {
+                                cache.by_blob.clear();
+                                cache.bytes = 0;
                             }
-                            cache.1 += payload.len();
-                            cache.0.insert(id.clone(), (row.clone(), payload.clone()));
+                            cache.bytes += payload.len();
+                            cache.by_blob.insert(id.clone(), (row.clone(), payload.clone()));
                             Some((row, payload))
                         }
                     } else {
@@ -140,21 +115,13 @@ fn contents(
     Ok((rows, payloads))
 }
 
-/// `[u32 header length][header: rows and removed paths][payloads]`.
 fn pack(rows: &[FileInfo], removed: &[String], payloads: &[(String, Vec<u8>)]) -> Result<Response, String> {
     #[derive(Serialize)]
     struct Header<'a> {
         rows: &'a [FileInfo],
         removed: &'a [String],
     }
-    let header = serde_json::to_vec(&Header { rows, removed })
-        .map_err(|e| e.to_string())?;
     let packed: Vec<(&str, &[u8])> =
         payloads.iter().map(|(p, b)| (p.as_str(), b.as_slice())).collect();
-    let body = pack_payloads(&packed)?;
-    let mut out = Vec::with_capacity(4 + header.len() + body.len());
-    out.extend_from_slice(&(header.len() as u32).to_le_bytes());
-    out.extend_from_slice(&header);
-    out.extend_from_slice(&body);
-    Ok(Response::new(out))
+    framed(&Header { rows, removed }, &packed)
 }
