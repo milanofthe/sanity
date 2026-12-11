@@ -1,15 +1,3 @@
-// Asserts that pictures hold still on a large screen.
-//
-// At rest every picture on screen is made for exactly the pixels it covers.
-// On a 5K screen with sixteen of them in view that came to more than the
-// fixed 64 MB the pictures had, the ones on screen were thrown out to make
-// room for themselves, asked for again at once, and the pictures flickered
-// for as long as the view held still: 70 drops in half a second, the pictures
-// drawn going between 16 and 4. The budget follows the screen now.
-//
-// So: 2560 by 1440 at twice the density, the widest picture fitted, and once
-// the pictures have arrived, a few seconds at rest in which nothing on screen
-// is dropped and the same pictures are drawn in every frame.
 import { base, launch, settled } from './browser.mjs';
 
 const browser = await launch();
@@ -29,7 +17,6 @@ const r = await page.evaluate(async () => {
   app.cam.y = f.y + f.h / 2;
   app.cam.zoom = Math.min(app.cam.vw / f.w, app.cam.vh / f.h);
   app.invalidate();
-  // Until the pictures for this view have arrived.
   for (let i = 0; i < 300 && (i < 30 || m.stats().loading > 0); i++) {
     app.invalidate();
     await new Promise((q) => requestAnimationFrame(q));
@@ -56,11 +43,11 @@ const r = await page.evaluate(async () => {
   return { drops, drawn: [...drawn], held: m.stats().bytes, budget: typeof m.budget === 'function' ? m.budget() : m.budget };
 });
 
-console.log(`3 s at rest: ${r.drops} dropped, pictures drawn per frame ${r.drawn.join(', ')}, ${(r.held / 1e6).toFixed(0)} of ${(r.budget / 1e6).toFixed(0)} MB`);
+console.log(`2560x1440 at dpr 2, widest picture fitted, 3 s at rest: ${r.drops} dropped, pictures drawn per frame ${r.drawn.join(', ')}, ${(r.held / 1e6).toFixed(0)} of ${(r.budget / 1e6).toFixed(0)} MB`);
 await browser.close();
 let failed = false;
 if (r.drops > 0) {
-  console.log(`FAIL pictures were dropped while the view held still`);
+  console.log(`FAIL pictures on screen were dropped while the view held still, so the picture budget does not follow the screen`);
   failed = true;
 }
 if (r.drawn.length !== 1 || r.drawn[0] === 0) {

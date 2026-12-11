@@ -1,33 +1,13 @@
-// The pictures in the README, and the ones on the project page of the
-// homepage, made the same way every time.
-//
-//   npm run readme-shots                     README pictures into assets/, as WebP
-//   SANITY_HOME_OUT=../home/static/images npm run readme-shots
-//                                            and the homepage's as well
-//
-// Against the dev server, in the sanity theme, at 1600 by 1000 and twice the
-// pixels. Each scene is set up through the app's own methods and then drawn
-// frame by frame at chosen moments, so a change is caught in the middle of
-// its flash rather than wherever a screenshot happened to land.
-//
-// Two things are staged, because the web build cannot do them: a change is
-// an edit made in the page to real files of the demo, since a dump cannot be
-// written to; and the history ticker is given the real commits of the demo's
-// repository, read here with git, since the web build has no backend to ask.
-// The history scene plays the four files the shown commit really changed.
-//
-// The animations are drawn through the video export's capture, one frame per
-// fixed step of its clock, and put together with img2webp from libwebp.
-
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { base, launch, settled, withPageHelpers } from './browser.mjs';
+import { launch, openDemo, settled, withPageHelpers } from './browser.mjs';
 
 const OUT = process.env.SANITY_OUT ?? 'assets';
 const HOME = process.env.SANITY_HOME_OUT ?? null;
 const ANIM = { fps: 20, quality: { still: 90, moving: 40 } };
+const WEBP_QUALITY = 0.9;
 mkdirSync(OUT, { recursive: true });
 if (HOME) mkdirSync(HOME, { recursive: true });
 
@@ -47,12 +27,10 @@ await page.exposeFunction('__keep', (url) => {
 });
 
 async function open(demo) {
-  await page.goto(`${base}/?demo=${demo}`, { waitUntil: 'load' });
-  await page.waitForFunction(() => (document.querySelector('footer')?.textContent ?? '').includes('files'), null, { timeout: 60000 });
+  await openDemo(page, demo);
   await settled(page);
 }
 
-/** Stop the loop and draw frames by hand; see `step` in browser.mjs. */
 async function takeOver() {
   await page.evaluate(async () => {
     window.__check.takeOver();
@@ -72,9 +50,6 @@ async function takeOver() {
       paths.filter((p) => app.scene.files.has(p)).map((p, i) => [p, window.__edit(p, at + i * step, count, from, count)]),
       [], async () => {}, true,
     );
-    // An edit to a file: `count` lines at `at` taken out and `add` lines
-    // copied from `from` put in their place, as a payload of the kind the
-    // backend sends, so the diff sees a real removal and a real addition.
     window.__edit = (path, at, count, from, add) => {
       const d = window.__sanity.app.scene.files.get(path).data;
       const order = [];
@@ -87,23 +62,16 @@ async function takeOver() {
   });
 }
 
-/** The text of what is on screen, for the scenes readable enough to show it. */
 const textIn = () => page.evaluate(async () => {
   await window.__check.step(0);
   await window.__sanity.app.lastSource?.ready?.();
   await window.__check.step(0);
 });
 
-/**
- * The README's copy as WebP, the homepage's as PNG, which its build turns
- * into WebP itself. Encoded by the browser, so this needs nothing installed:
- * at 0.9 a canvas of the whole project is a third of its PNG, and the text in
- * the close-up stays as sharp as it was.
- */
 async function shoot(name, homeName = null) {
   const png = await page.screenshot();
   if (name) {
-    const webp = await page.evaluate(async (b64) => {
+    const webp = await page.evaluate(async ({ b64, quality }) => {
       const img = new Image();
       img.src = `data:image/png;base64,${b64}`;
       await img.decode();
@@ -111,15 +79,14 @@ async function shoot(name, homeName = null) {
       c.width = img.naturalWidth;
       c.height = img.naturalHeight;
       c.getContext('2d').drawImage(img, 0, 0);
-      return c.toDataURL('image/webp', 0.9).split(',')[1];
-    }, png.toString('base64'));
+      return c.toDataURL('image/webp', quality).split(',')[1];
+    }, { b64: png.toString('base64'), quality: WEBP_QUALITY });
     writeFileSync(join(OUT, name), Buffer.from(webp, 'base64'));
   }
   if (HOME && homeName) writeFileSync(join(HOME, homeName), png);
   console.log([name, HOME && homeName].filter(Boolean).join(' and '));
 }
 
-// --- The whole project, its directories named. -----------------------------
 await open('pathsim');
 await takeOver();
 await page.evaluate(async () => {
@@ -128,7 +95,6 @@ await page.evaluate(async () => {
 });
 await shoot('screenshot-project.webp');
 
-// --- A batch of changes, as a wave, zoomed out. ----------------------------
 await open('pathsim');
 await takeOver();
 await page.evaluate(async () => {
@@ -136,48 +102,35 @@ await page.evaluate(async () => {
   const d = app.layout.dirs.find((x) => x.path === 'src/pathsim');
   app.cam.fit(d.x, d.y, d.x + d.w, d.y + d.h, 0.02);
   await window.__check.step(0.1);
-  // As many lines in as out, so each still fits its panel and the batch
-  // plays in place.
   await window.__batch([
     'src/pathsim/blocks/scope.py', 'src/pathsim/simulation.py', 'src/pathsim/events/schedule.py',
     'src/pathsim/solvers/esdirk43.py', 'src/pathsim/blocks/lti.py',
   ], 30, 17, 14, 4);
-  // The first files are adding their lines, the last are still taking theirs
-  // away: the wave caught halfway across.
-  await window.__check.step(0.36);
+  const waveHalfwayS = 0.36;
+  await window.__check.step(waveHalfwayS);
 });
 await shoot(null, 'sanity-change.png');
 
-// --- One change, where the code can be read. --------------------------------
 await open('pathsim');
 await takeOver();
 await page.evaluate(async () => {
   const app = window.__sanity.app;
   const path = 'src/pathsim/blocks/scope.py';
-  // No breadcrumb over the code: this one is about the lines.
   app.setDirLabels(false);
   const at = 60;
-  // Line `at` of the first column, at a size where the text reads well.
-  // The panel's left edge a little inside the view, the changed lines a
-  // third of the way down.
   Object.assign(app.cam, window.__lines(path, at));
   await window.__check.step(0.1);
-  // The file with six of its lines taken out, quietly, and then the file as
-  // it is: the six arrive as added lines. The other way round, an edit of
-  // the file, would draw the demo's text, which cannot be edited, in the
-  // colours of lines moved from elsewhere.
   const original = app.scene.files.get(path).data;
   app.touch(path, window.__edit(path, at, 6, 0, 0), false);
   await window.__check.step(2);
   app.touch(path, original);
-  // Into the arrival: the new lines at their greenest.
-  await window.__check.step(0.4);
+  const arrivalPeakS = 0.4;
+  await window.__check.step(arrivalPeakS);
 });
 await textIn();
 await page.evaluate(() => window.__check.step(0));
 await shoot('screenshot-code.webp');
 
-// --- The history: a real commit of the demo, its real files. ----------------
 const repo = join('.demo-src', 'pathsim');
 const log = execFileSync('git', ['-C', repo, 'log', '--first-parent', '-n', '40', '--format=%H%x1f%ct%x1f%an%x1f%s'])
   .toString().trim().split('\n').map((l) => {
@@ -196,8 +149,6 @@ await page.evaluate(async ({ log, shown, touched }) => {
   history.at = shown;
   history.target = shown;
   const app = window.__sanity.app;
-  // The whole project: the commit's four files are in tests and src, far
-  // apart, and the box around them is most of it anyway.
   app.fit(0);
   await window.__check.step(0.1);
   await window.__batch(touched, 20, 9, 12, 2);
@@ -205,29 +156,26 @@ await page.evaluate(async ({ log, shown, touched }) => {
 }, { log, shown, touched });
 await shoot(null, 'sanity-history.png');
 
-// --- Search, over names and contents. ----------------------------------------
 await open('pathsim');
 await page.evaluate(() => window.__sanity.app.fit(0));
 await page.keyboard.press('/');
 await page.keyboard.type('integrator');
-// The names match at once and the contents a moment later, from the
-// backend's search; the count settles once they are in.
-let last = '';
-for (let i = 0; i < 40; i++) {
-  await page.waitForTimeout(250);
-  const now = await page.evaluate(() => document.querySelector('.count')?.textContent ?? '');
-  if (now === last && /\/\d{2,}/.test(now)) break;
-  last = now;
+async function searchCountSettled() {
+  let last = '';
+  for (let i = 0; i < 40; i++) {
+    await page.waitForTimeout(250);
+    const now = await page.evaluate(() => document.querySelector('.count')?.textContent ?? '');
+    if (now === last && /\/\d{2,}/.test(now)) return;
+    last = now;
+  }
 }
+await searchCountSettled();
 await settled(page);
 await shoot('screenshot-search.webp');
 
-// --- Pictures and the first pages of PDFs. -----------------------------------
 await open('rslab');
 await page.evaluate(async () => {
   const app = window.__sanity.app;
-  // The directory with the most pictures in it, with some of its
-  // neighbourhood.
   const d = window.__check.pictureDir();
   const grow = 0.6;
   app.cam.fit(d.x - d.w * grow, d.y - d.h * grow, d.x + d.w * (1 + grow), d.y + d.h * (1 + grow), 0);
@@ -248,6 +196,7 @@ async function animate(name, [width, height], play, arg = {}) {
   const args = ['-loop', '0', '-lossy', '-d', String(Math.round(1000 / ANIM.fps))];
   pngs.forEach((p, i) => args.push('-q', String(bytes[i].equals(bytes[i + 1] ?? bytes[i]) ? ANIM.quality.still : ANIM.quality.moving), p));
   const out = join(OUT, name);
+  // https://developers.google.com/speed/webp/docs/img2webp
   execFileSync('img2webp', [...args, '-o', out]);
   rmSync(frames.dir, { recursive: true });
   console.log(`${name}: ${width} by ${height}, ${pngs.length} frames, ${(statSync(out).size / 1e6).toFixed(2)} MB`);

@@ -1,21 +1,3 @@
-// Asserts that the interface is built out of the token set and nothing else.
-//
-// The tokens exist so that a change to a size or a spacing happens in one
-// place. That only holds while every component asks for them: a component
-// that writes `padding: 3px` because it looked right lines up with nothing,
-// and the next one writes 5px for the same reason. This counts what is
-// actually used, in the stylesheets and in the rendered page.
-//
-// Two lists, and both are short on purpose:
-//
-//   dimensions   every length in a component's CSS has to be a token, zero,
-//                a percentage or arithmetic on tokens
-//   type         every font size and family in the chrome has to be one of
-//                the tokens, counted off the rendered page rather than the
-//                source, since that is where a stray inherited value shows
-//
-// Run with: npm run ui-check
-
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { launch, openDemo, settled } from './browser.mjs';
@@ -35,34 +17,31 @@ const fail = (msg) => {
   failures++;
 };
 
-// --- 1. no hand-written lengths in component styles ------------------------
 const components = walk(SRC).filter((f) => f.endsWith('.svelte'));
 const offenders = [];
 for (const file of components) {
   const text = readFileSync(file, 'utf8');
   const style = text.slice(text.indexOf('<style'));
   for (const [line, i] of style.split('\n').map((l, i) => [l, i])) {
-    // Zero needs no unit and `0px` is allowed for the radius token's sake.
     for (const m of line.matchAll(/(?<![\w-])(\d+(?:\.\d+)?)(px|rem|em)\b/g)) {
-      if (m[1] === '0') continue;
+      const zeroWithAUnitAsTheRadiusTokenWrites = m[1] === '0';
+      if (zeroWithAUnitAsTheRadiusTokenWrites) continue;
       offenders.push(`${file.replace(`${SRC}/`, '')}: ${line.trim()}`);
     }
   }
 }
 if (offenders.length > 0) {
   for (const o of offenders.slice(0, 10)) console.log(`      ${o}`);
-  fail(`${offenders.length} hand-written length(s) in component styles`);
+  fail(`${offenders.length} hand-written length(s) in component styles, where every length has to be a token, zero, a percentage or arithmetic on tokens`);
 } else {
   console.log(`ok    ${components.length} components, every length from a token`);
 }
 
-// --- 2. the type scale, as rendered ---------------------------------------
 const browser = await launch();
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: 1 });
 await openDemo(page, 'pathsim');
 await settled(page);
 
-// Every menu open in turn, so their contents are in the page when it is read.
 for (const menu of ['Project', 'Files', 'View', 'Theme']) {
   await page.getByRole('button', { name: menu, exact: true }).click();
   await page.waitForTimeout(250);
@@ -93,7 +72,7 @@ console.log(
 );
 if (type.wrong.length > 0) {
   for (const w of type.wrong) console.log(`      ${w}`);
-  fail(`${type.wrong.length} element(s) outside the type scale`);
+  fail(`${type.wrong.length} rendered element(s) outside the type scale, where a stray inherited value shows`);
 } else {
   console.log(`ok    every visible element is on the type scale, in one of two families`);
 }

@@ -1,49 +1,29 @@
-// Asserts that the change visualisation reacts when something is marked as
-// changed.
-//
-// Worth a check because the receiving half of live updates is finished while
-// the sending half is not: nothing in the app calls `touch` yet, so without
-// this the panel flash, its clock and the changed-line gutters could rot
-// unnoticed until the watcher lands and then fail for reasons unrelated to it.
-
 import { decodePng } from './png.mjs';
 import { openApp, pixelDiff, zoomForPanels } from './browser.mjs';
 
 const { browser, page } = await openApp();
-// A zoom where a good number of panels are on screen with visible borders.
-// Picking a fixed zoom made this brittle: panels grew when wrapping landed,
-// so the same zoom showed a handful of them and touching them moved almost no
-// pixels. Search for a zoom that puts enough panels in view instead.
 const visible = await zoomForPanels(page, 20, [6, 4.5, 3, 2, 1.4, 1]);
 await page.waitForTimeout(700);
 console.log(`${visible} panels in view`);
 
 const before = await page.screenshot({ type: 'png' });
-// Only the panels actually on screen: touching one off screen cannot change a
-// pixel, and counting it would let the check pass on nothing.
-//
-// The flash is read inside the same evaluate as the touch, and the screenshot
-// is taken straight after. It has to be: the flash lasts half a second on
-// purpose, and an earlier version of this check sampled it 0.6 seconds later
-// and found nothing, which is the check being too slow rather than the flash
-// being absent.
 const touched = await page.evaluate(() => {
   const app = window.__sanity.app;
   const [vx0, vy0, vx1, vy1] = app.cam.visibleRect(0);
-  const paths = [];
+  const onScreen = [];
   for (const f of app.scene.files.values()) {
     const n = f.node;
     if (n.x > vx1 || n.y > vy1 || n.x + n.w < vx0 || n.y + n.h < vy0) continue;
-    paths.push(n.path);
+    onScreen.push(n.path);
   }
-  for (const path of paths) app.touch(path);
-  let flash = 0;
-  for (const p of paths) flash = Math.max(flash, window.__sanity.flashAt(app.scene.files.get(p).since));
-  return { paths, count: paths.length, flash };
+  for (const path of onScreen) app.touch(path);
+  let flashAtTouch = 0;
+  for (const p of onScreen) flashAtTouch = Math.max(flashAtTouch, window.__sanity.flashAt(app.scene.files.get(p).since));
+  return { paths: onScreen, count: onScreen.length, flash: flashAtTouch };
 });
-const after = await page.screenshot({ type: 'png' });
+const afterWithinFlash = await page.screenshot({ type: 'png' });
 
-const changed = pixelDiff(decodePng(before), decodePng(after));
+const changed = pixelDiff(decodePng(before), decodePng(afterWithinFlash));
 console.log(
   `touched ${touched.count} files at flash ${touched.flash.toFixed(2)}, ` +
     `${changed} pixels changed`,
@@ -60,8 +40,6 @@ if (!(touched.flash > 0.9)) {
   console.log(`ok    a change flashes its panel, ${Math.round(changed / touched.count)} pixels each`);
 }
 
-// The clock itself, on the panels that were touched rather than on whichever
-// file happens to be first in the map: only the visible ones were touched.
 const clocks = await page.evaluate((paths) => {
   const app = window.__sanity.app;
   let fresh = 0;
@@ -82,11 +60,6 @@ if (clocks.fresh === 0) {
   );
 }
 
-// The flash is over quickly and the marks outlast it, briefly: an event, not
-// a state. The lines flash for as long as the panel does and fade for a
-// second after, so they are sampled just past the panel's flash.
-// Sampled from the page rather than computed here, since recency.ts owns the
-// curves and has its own tests.
 const shape = await page.evaluate(async () => {
   const app = window.__sanity.app;
   const read = () => {

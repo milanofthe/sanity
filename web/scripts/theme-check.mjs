@@ -1,43 +1,17 @@
-// Asserts that every theme is complete, legible, and its own.
-//
-// Worth a check because a theme is a block of about forty custom properties
-// and a missing one does not fail: it falls back to the value in `:root`,
-// which is Mariana. A Gruvbox with Mariana's string colour in it looks almost
-// right and is wrong, and nobody would notice from a screenshot of one theme.
-//
-// Three properties, per theme:
-//
-//   complete   every colour the renderer reads resolves to something, and to
-//              something other than the Mariana default unless the theme
-//              means it. Checked as "how many of the palette's colours differ
-//              from Mariana's", which is high for a real theme and zero for a
-//              theme that forgot its block.
-//   legible    the text has real contrast against the panel it sits on, and
-//              the panel against the canvas behind it. A theme that fails
-//              this is unusable rather than merely ugly.
-//   distinct   the canvas actually looks different from the theme before it.
-//              This is the one that catches a theme wired up in the list and
-//              never given a block.
-
 import { decodePng } from './png.mjs';
-import { base, frameOnScreen, launch, pixelDiff, settled, src } from './browser.mjs';
+import { base, frameOnScreen, launch, loadApp, pixelDiff, settled, src } from './browser.mjs';
+
+const PANELS_HEADERS_AND_CODE_PX_PER_LINE = 5;
+const MIN_TEXT_CONTRAST = 0.25;
+const MIN_PANEL_CONTRAST = 0.004;
+const MIN_PIXELS_FROM_PREVIOUS_THEME = 20000;
 
 const browser = await launch();
 const page = await browser.newPage({ viewport: { width: 900, height: 600 }, deviceScaleFactor: 1 });
 page.on('pageerror', (e) => console.log(`[error] ${e.message}`));
-await page.goto(`${base}/?${src}`, { waitUntil: 'load' });
-await page.waitForFunction(
-  () => {
-    const t = document.querySelector('footer')?.textContent ?? '';
-    return t.length > 0 && !t.includes('indexing');
-  },
-  null,
-  { timeout: 180000 },
-);
+await loadApp(page);
 await settled(page);
-// A zoom where panels, their headers and their code are all on screen, so a
-// theme's token colours are part of the picture being compared.
-await page.evaluate(() => window.__sanity.zoomTo(5 / 14));
+await page.evaluate((ppl) => window.__sanity.zoomTo(ppl / 14), PANELS_HEADERS_AND_CODE_PX_PER_LINE);
 await settled(page);
 
 let failures = 0;
@@ -46,17 +20,13 @@ const fail = (msg) => {
   failures++;
 };
 
-const themes = await page.evaluate(() =>
-  window.__sanity.app ? [...document.querySelectorAll('[data-theme]')].length : 0,
-);
 const list = await page.evaluate(async () => {
   const { THEMES } = await import('/src/lib/theme.ts');
   return THEMES.map((t) => ({ id: t.id, label: t.label }));
 });
-console.log(`${list.length} themes: ${list.map((t) => t.id).join(', ')}${themes ? '' : ''}`);
+console.log(`${list.length} themes: ${list.map((t) => t.id).join(', ')}`);
 
-/** Relative luminance of a 0xRRGGBB integer. */
-const lum = (hex) => {
+const relativeLuminance = (hex) => {
   const r = ((hex >> 16) & 0xff) / 255;
   const g = ((hex >> 8) & 0xff) / 255;
   const b = (hex & 0xff) / 255;
@@ -88,16 +58,13 @@ for (const { id, label } of list) {
   const now = id === 'mariana' ? mariana : await apply(id);
   const pal = now.pal;
 
-  // Complete: count the colours that differ from Mariana's. Mariana itself is
-  // the baseline and is skipped.
   const same =
     pal.token.filter((c, i) => c === mariana.pal.token[i]).length
     + pal.data.filter((c, i) => c === mariana.pal.data[i]).length;
   const total = pal.token.length + pal.data.length;
 
-  // Legible: text against panel, and panel against canvas.
-  const textGap = Math.abs(lum(pal.surface.panelLabel) - lum(pal.surface.panelBg));
-  const panelGap = Math.abs(lum(pal.surface.panelBg) - lum(pal.surface.bg));
+  const textGap = Math.abs(relativeLuminance(pal.surface.panelLabel) - relativeLuminance(pal.surface.panelBg));
+  const panelGap = Math.abs(relativeLuminance(pal.surface.panelBg) - relativeLuminance(pal.surface.bg));
 
   const diff = previous ? pixelDiff(decodePng(previous), decodePng(now.shot)) : null;
   console.log(
@@ -107,30 +74,22 @@ for (const { id, label } of list) {
   );
 
   if (id !== 'mariana' && total - same < total / 2) {
-    fail(`${label} shares ${same} of ${total} colours with Mariana, so its block is incomplete`);
+    fail(`${label} shares ${same} of ${total} colours with Mariana, the :root fallback, so its block is incomplete`);
   }
-  if (textGap < 0.25) {
+  if (textGap < MIN_TEXT_CONTRAST) {
     fail(`${label} puts its panel text at ${textGap.toFixed(2)} contrast, which is unreadable`);
   }
-  if (panelGap < 0.004) {
+  if (panelGap < MIN_PANEL_CONTRAST) {
     fail(`${label} draws its panels in the canvas colour, so the layout disappears`);
   }
-  if (diff !== null && diff < 20000) {
-    fail(`${label} renders ${diff} pixels differently from ${previousId}, so it is not its own theme`);
+  if (diff !== null && diff < MIN_PIXELS_FROM_PREVIOUS_THEME) {
+    fail(`${label} renders ${diff} pixels differently from ${previousId}, so it is not its own theme or has no block`);
   }
 
   previous = now.shot;
   previousId = label;
 }
 
-// --- and the preview in the menu is a preview of *that* theme ---
-//
-// The trap this exists for: a theme block's own properties re-resolve inside a
-// nested `data-theme`, but the derived aliases in `:root`, `--panel-bg` and
-// friends, are substituted where they are declared and inherited as finished
-// colours. A preview built from those shows the *active* theme's panel however
-// its own attribute reads, which is exactly what happened: every light preview
-// came out with a dark panel and the menu still looked plausible.
 await page.evaluate(() => {
   document.documentElement.setAttribute('data-theme', 'sanity');
   window.__sanity.app.refreshTheme();
@@ -147,10 +106,9 @@ const previews = await page.evaluate(() =>
 );
 await page.keyboard.press('Escape');
 
-// What each theme's panel and canvas really are, read by mounting the theme.
-const truth = {};
+const mountedThemeColours = {};
 for (const { id } of list) {
-  truth[id] = await page.evaluate(async (t) => {
+  mountedThemeColours[id] = await page.evaluate(async (t) => {
     document.documentElement.setAttribute('data-theme', t);
     const cs = getComputedStyle(document.documentElement);
     return {
@@ -160,9 +118,7 @@ for (const { id } of list) {
   }, id);
 }
 
-/** Both sides as comparable rgb triples, since one is a computed colour and
- *  the other the declared token. */
-const rgbOf = async (value) =>
+const computedRgbOf = async (value) =>
   page.evaluate((v) => {
     const probe = document.createElement('span');
     probe.style.color = v;
@@ -174,15 +130,15 @@ const rgbOf = async (value) =>
 
 let wrong = 0;
 for (const p of previews) {
-  const want = truth[p.id];
+  const want = mountedThemeColours[p.id];
   if (!want) continue;
-  const panel = await rgbOf(want.panel);
-  const ground = await rgbOf(want.ground);
+  const panel = await computedRgbOf(want.panel);
+  const ground = await computedRgbOf(want.ground);
   if (panel !== p.panel || ground !== p.ground) {
     wrong++;
     fail(
       `the ${p.id} preview draws ${p.panel} on ${p.ground} where the theme is ` +
-        `${panel} on ${ground}`,
+        `${panel} on ${ground}, so it reads aliases inherited from the active theme`,
     );
   }
 }

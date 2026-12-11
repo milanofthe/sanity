@@ -1,28 +1,18 @@
-// Asserts that a picture in a repository is drawn, at a resolution that
-// follows the zoom, inside a budget.
-//
-// Three failures this is for, all silent:
-//
-//   A panel that draws nothing looks like a design decision. Most renders in
-//   a repository are transparent (pathsim's figures: mean alpha 6.6 of 255),
-//   so "the texture uploaded" is not the same as "something is visible", and
-//   the pixels have to be counted.
-//
-//   Holding source pixels. pathsim's 47 images are 191 megapixels, 730 MB as
-//   RGBA, against the 96 MB the whole of its code costs. The cache decodes to
-//   the level the zoom asks for and evicts by least recently seen; both are
-//   measured here.
-//
-//   A picture arriving into a parked render loop. The loop stops when nothing
-//   moves, so a decode that finishes afterwards has to wake it.
-
 import { canvasBox, frameOnScreen, ink, launch, openDemo, settled } from './browser.mjs';
+
+const FETCH_AND_DECODE_MS = 2500;
+const MIN_INK_OF_A_PICTURE = 0.03;
+const MIN_COLOURS_OF_A_PICTURE = 20;
+const SHAPE_LOG2_TOLERANCE = 0.15;
+const MIN_SHARE_IN_SHAPE = 0.8;
+const A4_ASPECT = 595 / 842;
+const BUDGET_MB = 64;
+const BUDGET_SLACK = 1.02;
+const MAX_FRAMES_AT_REST = 2;
 
 const browser = await launch();
 const page = await browser.newPage({ viewport: { width: 1200, height: 800 }, deviceScaleFactor: 1 });
 page.on('pageerror', (e) => console.log(`[error] ${e.message}`));
-// The demo repositories carry their pictures; the fixture does not.
-// pathsim for images, rslab for documents; SANITY_DEMO picks another.
 const repo = process.env.SANITY_DEMO ?? 'rslab';
 await openDemo(page, repo);
 await settled(page);
@@ -42,8 +32,6 @@ if (pictures === 0) {
   process.exit(0);
 }
 
-/** Put the largest picture or document on screen, large, and report where it
- *  landed and how much of its panel is drawn. */
 const frameLargest = async (kind) => {
   const at = await page.evaluate((kind) => {
     const app = window.__sanity.app;
@@ -60,9 +48,7 @@ const frameLargest = async (kind) => {
       x: Math.round(sx), y: Math.round(sy), w: Math.round(ex - sx), h: Math.round(ey - sy),
     };
   }, kind);
-  // Long enough for a fetch and a decode, which is the one wait here that is
-  // not driven by a settled canvas.
-  await page.waitForTimeout(2500);
+  await page.waitForTimeout(FETCH_AND_DECODE_MS);
   await settled(page);
   await frameOnScreen(page);
   const box = await canvasBox(page);
@@ -82,50 +68,36 @@ console.log(
     `${shot.w}x${shot.h} panel: ${(shot.ink * 100).toFixed(1)}% of it drawn, ` +
     `${shot.colours} colours · cache ${held.count} images, ${(held.bytes / 1048576).toFixed(1)} MB`,
 );
-// Three percent, not thirty: a block diagram is thin lines on an even
-// background, and the one this picked came out at 9.5 percent while being
-// perfectly legible. The colour count is the stronger signal, since a
-// placeholder has one colour and a drawing has hundreds.
-if (shot.ink < 0.03) fail(`the picture is not visible: ${(shot.ink * 100).toFixed(1)}% of the panel is drawn`);
-if (shot.colours < 20) fail(`only ${shot.colours} colours in the panel, so it is not an image`);
+if (shot.ink < MIN_INK_OF_A_PICTURE) fail(`the picture is not visible: ${(shot.ink * 100).toFixed(1)}% of the panel is drawn`);
+if (shot.colours < MIN_COLOURS_OF_A_PICTURE) fail(`only ${shot.colours} colours in the panel, so it is not an image`);
 if (held.count === 0) fail('nothing in the picture cache after it was drawn');
 
-// The panel is the picture's shape, not the slot's. A 16:9 render in a square
-// panel would be the picture with two grey bands, which is the one thing a
-// picture panel must not be.
-const shapes = await page.evaluate(() =>
+const shapes = await page.evaluate((a4) =>
   [...window.__sanity.app.scene.files.values()]
     .filter((f) => f.node.media && f.node.w > 0 && f.node.h > 0)
     .map((f) => ({
       path: f.node.path,
-      // A document that hides its page size is laid out as A4, the same
-      // fallback `mediaShape` uses, so that is what it is held to here.
       want:
         f.node.media.w > 0 && f.node.media.h > 0
           ? f.node.media.w / f.node.media.h
-          : 595 / 842,
+          : a4,
       got: f.node.w / f.node.h,
     })),
+  A4_ASPECT,
 );
 const off = shapes
   .map((p) => ({ ...p, err: Math.abs(Math.log2(p.got / p.want)) }))
   .sort((a, b) => b.err - a.err);
 const worst = off[0];
-const within = off.filter((p) => p.err < 0.15).length;
+const within = off.filter((p) => p.err < SHAPE_LOG2_TOLERANCE).length;
 console.log(
-  `panel shape: ${within} of ${shapes.length} within 11 percent of their picture; ` +
+  `panel shape: ${within} of ${shapes.length} within ${((2 ** SHAPE_LOG2_TOLERANCE - 1) * 100).toFixed(0)} percent of their picture; ` +
     `worst ${worst.path.split('/').pop()} wants ${worst.want.toFixed(2)}, got ${worst.got.toFixed(2)}`,
 );
-// Not every one of them: a panel has padding and a title bar, and a tiny icon
-// is mostly those, so its outer proportion cannot match. The bulk has to.
-if (within < shapes.length * 0.8) {
+if (within < shapes.length * MIN_SHARE_IN_SHAPE) {
   fail(`only ${within} of ${shapes.length} panels have their picture's proportion`);
 }
 
-// What the cache holds across a zoom. Levels are not given back the moment a
-// panel shrinks: decoding a picture down costs a decode to save memory nobody
-// is short of, so it only happens under budget pressure, and the case that
-// matters is the one below, with everything on screen at once.
 const levels = await page.evaluate(async () => {
   const app = window.__sanity.app;
   const mediaOf = () => app.scene.media.stats().bytes;
@@ -140,10 +112,6 @@ console.log(
     `${(levels.far / 1048576).toFixed(1)} MB fitted to the project`,
 );
 
-// The budget under the worst thing a viewer can do: every picture in the
-// project on screen at once, as large as the window allows. Driven through
-// the camera rather than by calling `want` directly, because the renderer
-// asks every frame and would immediately overrule anything set by hand.
 const budget = await page.evaluate(async () => {
   const app = window.__sanity.app;
   const pics = [...app.scene.files.values()].filter((f) => f.node.media);
@@ -157,20 +125,15 @@ const budget = await page.evaluate(async () => {
   await new Promise((r) => setTimeout(r, 3500));
   return { ...app.scene.media.stats(), pxPerLine: app.stats.pxPerLine };
 });
-const BUDGET_MB = 64;
 console.log(
   `every picture on screen at once: ${budget.count} held, ` +
     `${(budget.bytes / 1048576).toFixed(1)} MB of texture`,
 );
-if (budget.bytes > BUDGET_MB * 1.02 * 1048576) {
+if (budget.bytes > BUDGET_MB * BUDGET_SLACK * 1048576) {
   fail(`the cache holds ${(budget.bytes / 1048576).toFixed(1)} MB, past its ${BUDGET_MB} MB budget`);
 }
 if (budget.count === 0) fail('nothing held with every picture on screen');
 
-// A document, where there is one: its first page has to be on the panel, and
-// that page came from a renderer outside the browser (sanity-core's, through
-// the dump here and through the backend in the app). So this is the one
-// picture path whose pixels were produced somewhere else entirely.
 const docs = await page.evaluate(() =>
   [...window.__sanity.app.scene.files.values()].filter(
     (f) => f.node.media?.kind === 'document',
@@ -184,12 +147,11 @@ if (docs === 0) {
     `${docs} documents · ${doc.path.split('/').pop()} (${doc.media.pages} page) in a ` +
       `${doc.w}x${doc.h} panel: ${(doc.ink * 100).toFixed(1)}% drawn, ${doc.colours} colours`,
   );
-  if (doc.ink < 0.03 || doc.colours < 20) {
+  if (doc.ink < MIN_INK_OF_A_PICTURE || doc.colours < MIN_COLOURS_OF_A_PICTURE) {
     fail(`the document's first page is not on its panel: ${(doc.ink * 100).toFixed(1)}% drawn, ${doc.colours} colours`);
   }
 }
 
-// And the loop comes back to rest with all of that going on.
 await settled(page);
 const idle = await page.evaluate(async () => {
   const app = window.__sanity.app;
@@ -197,7 +159,7 @@ const idle = await page.evaluate(async () => {
   await new Promise((r) => setTimeout(r, 700));
   return app.drawn - before;
 });
-if (idle > 2) fail(`${idle} frames drawn while nothing was happening`);
+if (idle > MAX_FRAMES_AT_REST) fail(`${idle} frames drawn while nothing was happening`);
 else console.log('ok    the canvas goes quiet again once the pictures are in');
 
 await browser.close();

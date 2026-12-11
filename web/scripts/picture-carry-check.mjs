@@ -1,13 +1,3 @@
-// Whether pictures are there at the overview, and go where their panels go.
-//
-//   loaded    at the zoom a project opens at, every picture in view is drawn
-//             from a texture rather than as an empty sheet. Pictures under 24
-//             pixels across used to be left out, and in a large project that
-//             was most of them until somebody zoomed in.
-//   carried   while a relayout slides the panels to their new places, every
-//             picture is drawn over the sheet under it, which moves with the
-//             panel. The picture used to be drawn at the panel's destination
-//             from the first frame, and the frame slid in to meet it.
 import { base, launch, settled } from './browser.mjs';
 
 let failures = 0;
@@ -41,17 +31,17 @@ const loaded = await page.evaluate(() => {
 });
 report(
   loaded.shown > 0 && loaded.empty.length === 0,
-  `${loaded.shown - loaded.empty.length} of ${loaded.shown} pictures in view drawn at the overview` +
+  `${loaded.shown - loaded.empty.length} of ${loaded.shown} pictures in view drawn from a texture at the zoom the project opens at` +
     (loaded.empty.length ? ` (empty: ${loaded.empty.slice(0, 3).join(', ')})` : ''),
 );
 
-// Half the files go, so the rest are laid out again and slide.
 const carried = await page.evaluate(async () => {
   const app = window.__sanity.app;
   const scene = app.scene;
   const src = app.lastSource;
   let keep = 0;
-  await app.relayout({ ...src, entries: src.entries.filter((e) => e.media || keep++ % 2 === 0) });
+  const halfTheTextFilesGoSoTheRestSlide = src.entries.filter((e) => e.media || keep++ % 2 === 0);
+  await app.relayout({ ...src, entries: halfTheTextFilesGoSoTheRestSlide });
   const frames = [];
   const t0 = performance.now();
   while (performance.now() - t0 < 600) {
@@ -75,7 +65,7 @@ const moving = carried.filter((f) => f.moving && f.pictures > 0);
 const off = moving.reduce((a, f) => a + f.off, 0);
 report(
   moving.length > 0 && off === 0,
-  `${moving.length} frames of a relayout with pictures, ${off} pictures drawn away from their sheet`,
+  `${moving.length} frames of a relayout with pictures, ${off} pictures drawn away from the sheet that moves with their panel`,
 );
 
 await browser.close();

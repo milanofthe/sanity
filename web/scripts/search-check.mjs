@@ -1,42 +1,25 @@
-// Asserts that typing a query dims the project and lights the matches, that
-// Enter flies to one, and that clearing puts everything back.
-//
-// Driven through the real input element and the real key handling rather than
-// by calling into the app, because the interesting failures are in the wiring:
-// a field that filters but does not repaint, an Enter that moves the camera
-// while the highlight says something else, an Escape that clears the text and
-// leaves the canvas dark.
-//
-// Measured in pixels, per panel. A whole-screen average cannot tell dimming
-// from a camera move, and both happen here.
-
 import { decodePng } from './png.mjs';
-import { base, canvasBox, frameOnScreen, launch, settled, src } from './browser.mjs';
+import { canvasBox, frameOnScreen, launch, loadApp, settled } from './browser.mjs';
 
-/**
- * The queries come from the fixture rather than from this file.
- *
- * They used to be two words picked by hand, which tied the check to whichever
- * repository the fixture happened to be dumped from: swapping it for another
- * project left one query matching nothing and the other matching a path when
- * it was supposed to match only text. Derived here, the check asserts the same
- * properties whatever is open.
- */
-async function pickQueries(page) {
+const SEARCH_SETTLE_MS = 900;
+const FLIGHT_SETTLE_MS = 800;
+const UNMATCHED_MAX_BRIGHTNESS = 0.5;
+const MATCH_MIN_CONTRAST = 1.5;
+const FLIGHT_MIN_GROWTH = 20;
+const CLEARED_MIN_BRIGHTNESS = 0.8;
+const GLYPH_MIN_PX_PER_LINE = 6;
+
+async function pickQueriesFromOpenProject(page) {
   return page.evaluate(async () => {
     const app = window.__sanity.app;
     const files = app.layout.files;
     const paths = files.map((f) => f.path);
 
-    // A name query: the stem of a file of middling size, which is guaranteed
-    // to match at least itself.
     const sorted = [...files].sort((a, b) => a.lineCount - b.lineCount);
     const mid = sorted[Math.floor(sorted.length / 2)];
     const stem = (mid.path.split('/').pop() ?? '').replace(/\.[^.]+$/, '');
     const name = stem.slice(0, Math.max(4, Math.min(10, stem.length)));
 
-    // A text query: a word out of the files themselves that no path contains,
-    // so stepping starts at a line rather than at a panel.
     const words = new Set();
     for (const f of sorted.slice(-40)) {
       for (let line = 0; line < Math.min(120, f.lineCount); line++) {
@@ -64,15 +47,7 @@ async function pickQueries(page) {
 const browser = await launch();
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
 page.on('pageerror', (e) => console.log(`[error] ${e.message}`));
-await page.goto(`${base}/?${src}`, { waitUntil: 'load' });
-await page.waitForFunction(
-  () => {
-    const t = document.querySelector('footer')?.textContent ?? '';
-    return t.length > 0 && !t.includes('indexing');
-  },
-  null,
-  { timeout: 180000 },
-);
+await loadApp(page);
 await settled(page);
 await page.evaluate(() => window.__sanity.app.fit(0));
 await settled(page);
@@ -83,12 +58,11 @@ const fail = (msg) => {
   failures++;
 };
 
-const picked = await pickQueries(page);
+const picked = await pickQueriesFromOpenProject(page);
 const QUERY = picked.name;
 console.log(`queries from the fixture: "${QUERY}" by name, "${picked.text}" in the text`);
 await settled(page);
 
-/** Mean luminance inside a device-pixel rect. */
 function luminance(png, r) {
   const { width, height, data } = decodePng(png);
   const x0 = Math.max(0, Math.round(r.x));
@@ -109,7 +83,6 @@ function luminance(png, r) {
 
 const box = await canvasBox(page);
 
-/** Screen rect of a panel, in device pixels of the screenshot. */
 const rectOf = (path) =>
   page.evaluate(
     ([p, bx, by]) => {
@@ -128,7 +101,6 @@ const rectOf = (path) =>
     [path, box.x, box.y],
   );
 
-// What the query should find, from the layout the canvas is actually showing.
 const expected = await page.evaluate((q) => {
   const paths = window.__sanity.app.layout.files.map((f) => f.path);
   return window.__sanity.app.search(q).map((m) => m.path).slice(0, 4).concat([String(paths.length)]);
@@ -142,10 +114,6 @@ if (!matchPath) {
 }
 console.log(`"${QUERY}" should find ${matchPath} first, out of ${expected.at(-1)} files`);
 
-// A panel the query does not reach at all, big enough to sample: the one to
-// watch dim. Neither a name match nor a file with a hit in its text, since
-// both of those are lit on purpose and one of them is what this is measured
-// against.
 const other = await page.evaluate(
   async ([q, hit]) => {
     const app = window.__sanity.app;
@@ -173,12 +141,9 @@ const before = await page.screenshot({ type: 'png' });
 const hitRect = await rectOf(matchPath);
 const otherRect = await rectOf(other);
 
-// Type it, key by key, into the field the toolbar owns. Then wait past the
-// debounce, because a query of three characters or more searches the text as
-// well and what the counter counts depends on whether that found anything.
 await page.click('header input');
 await page.keyboard.type(QUERY, { delay: 15 });
-await page.waitForTimeout(900);
+await page.waitForTimeout(SEARCH_SETTLE_MS);
 await settled(page);
 await frameOnScreen(page);
 const filtered = await page.screenshot({ type: 'png' });
@@ -188,10 +153,8 @@ const counted = await page.evaluate(async (q) => {
   const app = window.__sanity.app;
   const paths = app.search(q).length;
   const text = await app.findText(q);
-  // Hits when the text has any, names otherwise: one counter, one order.
   return { paths, hits: text.total, steps: app.hits.length };
 }, QUERY);
-// Names and text hits are one list: the counter is the sum.
 const expect = counted.paths + counted.hits;
 if (!shown.endsWith(`/${expect}`)) {
   fail(`the field says "${shown}" while the app finds ${expect}`);
@@ -211,34 +174,28 @@ console.log(
     `the rest ${otherBefore.toFixed(3)} -> ${otherAfter.toFixed(3)}`,
 );
 
-// The panel that did not match has to recede, and by a lot: the number is the
-// dimming factor the renderer applies, with room for the border it keeps.
-if (!(otherAfter < otherBefore * 0.5)) {
+if (!(otherAfter < otherBefore * UNMATCHED_MAX_BRIGHTNESS)) {
   fail(`an unmatched panel went from ${otherBefore.toFixed(3)} to ${otherAfter.toFixed(3)}`);
 } else {
   console.log(`ok    an unmatched panel keeps ${(otherAfter / otherBefore * 100).toFixed(0)} percent of its brightness`);
 }
 
-// And the match has to stand out from it afterwards, which is the whole point.
-if (!(hitAfter > otherAfter * 1.5)) {
+if (!(hitAfter > otherAfter * MATCH_MIN_CONTRAST)) {
   fail(`the match reads at ${hitAfter.toFixed(3)} against ${otherAfter.toFixed(3)} around it`);
 } else {
   console.log(`ok    the match is ${(hitAfter / otherAfter).toFixed(1)} times brighter than what it sits next to`);
 }
 
-// Enter flies to the first thing the counter is counting: a text hit if there
-// is one, the best named file otherwise. Whichever it is, that panel has to end
-// up filling much more of the window than it did.
 const target = await page.evaluate(() => window.__sanity.app.steps[0]?.path ?? null);
 const beforeRect = await rectOf(target);
 const areaBefore = beforeRect.w * beforeRect.h;
 await page.keyboard.press('Enter');
-await page.waitForTimeout(800);
+await page.waitForTimeout(FLIGHT_SETTLE_MS);
 await settled(page);
 await frameOnScreen(page);
 const flownRect = await rectOf(target);
 const areaAfter = flownRect.w * flownRect.h;
-if (!(areaAfter > areaBefore * 20)) {
+if (!(areaAfter > areaBefore * FLIGHT_MIN_GROWTH)) {
   fail(`the match grew only ${(areaAfter / Math.max(1, areaBefore)).toFixed(1)}x on screen`);
 } else {
   console.log(
@@ -254,7 +211,6 @@ if (!onScreen) {
   console.log('ok    and it is in view');
 }
 
-// Escape clears the query and the dimming with it.
 await page.keyboard.press('Escape');
 await settled(page);
 await page.evaluate(() => window.__sanity.app.fit(0));
@@ -265,19 +221,12 @@ const otherCleared = luminance(cleared, otherRect);
 const text = await page.evaluate(() => document.querySelector('header input')?.value ?? '');
 if (text !== '') {
   fail(`Escape left "${text}" in the field`);
-} else if (!(otherCleared > otherBefore * 0.8)) {
+} else if (!(otherCleared > otherBefore * CLEARED_MIN_BRIGHTNESS)) {
   fail(`after clearing, a panel is at ${otherCleared.toFixed(3)} against ${otherBefore.toFixed(3)}`);
 } else {
   console.log('ok    Escape clears the query and the canvas comes back');
 }
 
-// --- the same field, searching the text of every file ---
-//
-// The fixture is searched in the browser and a real folder in Rust, from the
-// same definition of a hit; this exercises the browser half and the wiring
-// that both share. TEXT is a word the fixture's own files contain.
-// A word the fixture's files talk about and none of them is named after, so
-// the first thing Enter steps to is a line rather than a panel.
 const TEXT = picked.text;
 if (!TEXT) {
   fail('no word in the fixture matches its text without also matching a path');
@@ -289,8 +238,7 @@ await page.keyboard.down('Meta');
 await page.keyboard.press('a');
 await page.keyboard.up('Meta');
 await page.keyboard.type(TEXT, { delay: 15 });
-// Past the debounce and the search itself.
-await page.waitForTimeout(900);
+await page.waitForTimeout(SEARCH_SETTLE_MS);
 await settled(page);
 
 const expectedHits = await page.evaluate(async (q) => {
@@ -317,9 +265,8 @@ if (expectedHits.total === 0) {
   console.log('ok    the field counts hits, not files, and says which is which');
 }
 
-// Enter flies to a line, not merely to a file: what arrives has to be text.
 await page.keyboard.press('Enter');
-await page.waitForTimeout(900);
+await page.waitForTimeout(SEARCH_SETTLE_MS);
 await settled(page);
 const landed = await page.evaluate(() => {
   const app = window.__sanity.app;
@@ -338,16 +285,15 @@ console.log(
 );
 if (!landed.onScreen) {
   fail('the hit line is not on screen after the flight');
-} else if (!(landed.pxPerLine >= 6)) {
+} else if (!(landed.pxPerLine >= GLYPH_MIN_PX_PER_LINE)) {
   fail(`${landed.pxPerLine.toFixed(1)} px/line is below where glyphs are drawn`);
 } else {
   console.log('ok    Enter put the hit line on screen at a zoom where it is text');
 }
 
-// And the second Enter moves to another hit rather than staying put.
 const firstAt = await page.evaluate(() => document.querySelector('header .count')?.textContent?.trim());
 await page.keyboard.press('Enter');
-await page.waitForTimeout(900);
+await page.waitForTimeout(SEARCH_SETTLE_MS);
 await settled(page);
 const secondAt = await page.evaluate(() => document.querySelector('header .count')?.textContent?.trim());
 if (firstAt === secondAt) {

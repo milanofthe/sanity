@@ -1,18 +1,7 @@
-// The drawn logo against the original it was drawn after.
-//
-// web/scripts/logo.mjs draws the wordmark as centre lines at one stroke, in
-// the original's pixels. At the original's stroke the two have to cover the
-// same pixels, or the drawing has drifted from the logo: this renders both
-// and compares the ink.
-//
-//   LOGO_PREVIEW=/tmp/logo.png npm run logo-check    and writes the overlay
-
 import { readFileSync } from 'node:fs';
 import { launch } from './browser.mjs';
 import { ORIGINAL_STROKE, wordmark, wordmarkBody } from './logo.mjs';
 
-/** Share of the ink either one has that both have. Measured 0.938 when the
- *  drawing was made; the rest is the original's faceted curves. */
 const MIN_OVERLAP = 0.93;
 
 const png = readFileSync(new URL('../../assets/sanity-logo.png', import.meta.url)).toString('base64');
@@ -47,13 +36,16 @@ const result = await page.evaluate(async ({ png, svg }) => {
   const b = mask(drawn);
   let both = 0;
   let either = 0;
+  const BOTH = [120, 120, 120];
+  const ORIGINAL_ONLY = [255, 40, 40];
+  const DRAWING_ONLY = [40, 140, 255];
+  const NEITHER = [22, 24, 26];
   const over = new ImageData(W, H);
   for (let i = 0; i < a.length; i++) {
     if (a[i] && b[i]) both++;
     if (a[i] || b[i]) either++;
-    // Both grey, the original's alone red, the drawing's alone blue.
-    const [r, g, bl] = a[i] && b[i] ? [120, 120, 120] : a[i] ? [255, 40, 40] : b[i] ? [40, 140, 255] : [22, 24, 26];
-    over.data.set([r, g, bl, 255], i * 4);
+    const colour = a[i] && b[i] ? BOTH : a[i] ? ORIGINAL_ONLY : b[i] ? DRAWING_ONLY : NEITHER;
+    over.data.set([...colour, 255], i * 4);
   }
   const c = document.createElement('canvas');
   c.width = W;

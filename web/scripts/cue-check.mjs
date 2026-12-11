@@ -1,13 +1,3 @@
-// What a change looks like; see `pushChangeBands`, `pushBand` and the leaving
-// panels in scene.ts, and `update` in camera.ts.
-//
-//   lines        zoomed out, where the lines cannot be read, the lines a
-//                change took away flash red and the ones it put in flash
-//                green, in the theme's own colours.
-//   deleted      a file that is gone fades out in red where it was, and its
-//                texture is let go once it has.
-//   flight       flying to a file moves it across the screen in a straight
-//                line, not in a swing out and back.
 import { decodePng } from './png.mjs';
 import { canvasBox, launch, openDemo, settled, withPageHelpers } from './browser.mjs';
 
@@ -26,7 +16,6 @@ const box = await canvasBox(page);
 const shot = async () =>
   decodePng(await page.screenshot({ clip: { x: box.x, y: box.y, width: box.w, height: box.h } }));
 
-/** Pixels inside a screen rect within `tol` of a colour, per channel. */
 const near = (img, r, hex, tol = 40) => {
   const d = img.width / box.w;
   const want = [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255];
@@ -41,11 +30,6 @@ const near = (img, r, hex, tol = 40) => {
   return n;
 };
 
-// The loop is taken over and frames are drawn at chosen moments: a
-// screenshot of this canvas takes longer than the removal phase lasts, so one
-// taken "right after" a change caught whatever phase it happened to land in.
-// The canvas keeps its drawing buffer, so what a stepped frame drew is what
-// the screenshot sees.
 await page.evaluate(() => window.__check.takeOver());
 
 const colours = await page.evaluate(() => {
@@ -53,7 +37,6 @@ const colours = await page.evaluate(() => {
   return { added: s.added, deleted: s.deleted };
 });
 
-// The whole project, and the largest file in it.
 const target = await page.evaluate(async () => {
   const app = window.__sanity.app;
   app.fit(0);
@@ -66,16 +49,15 @@ const target = await page.evaluate(async () => {
 });
 const before = await shot();
 
-// Forty lines in the middle replaced by forty from the start: a removal and
-// an addition of the same size, which fits the panel it is in.
-await page.evaluate(async (path) => {
+const REPLACED_LINES = 40;
+await page.evaluate(async ([path, replaced]) => {
   const app = window.__sanity.app;
   const d = app.scene.files.get(path).data;
   const mid = Math.floor(d.lineCount / 2);
-  const order = [...Array(d.lineCount).keys()].map((i) => (i >= mid && i < mid + 40 ? i - mid : i));
+  const order = [...Array(d.lineCount).keys()].map((i) => (i >= mid && i < mid + replaced ? i - mid : i));
   app.touch(path, window.__check.payload(d, order));
   await window.__check.step(0.05);
-}, target.path);
+}, [target.path, REPLACED_LINES]);
 const removing = await shot();
 await page.evaluate(() => window.__check.step(0.3));
 const adding = await shot();
@@ -89,32 +71,30 @@ report(red > 200, `zoomed out, the lines taken away flash red: ${red} pixels`);
 report(green > 200, `and the lines put in flash green: ${green} pixels`);
 report(left < 20, `two seconds later nothing is left of it: ${left} pixels`);
 
-// A batch of several files: one after another, not all at once.
 const wave = await page.evaluate(async () => {
+  const { timing } = await import('/src/lib/metrics.ts');
   const app = window.__sanity.app;
   const files = [...app.scene.files.values()].filter((f) => !f.node.stub && !f.node.media && f.data.lineCount > 20);
-  // Three far apart, so their order across the canvas is clear.
-  const pick = [files[0], files[Math.floor(files.length / 2)], files[files.length - 1]];
+  const farApart = [files[0], files[Math.floor(files.length / 2)], files[files.length - 1]];
   const edit = (f) =>
     window.__check.payload(f.data, [...Array(f.data.lineCount).keys()].map((i) => (i < 5 ? i + 10 : i)));
-  await app.applyBatch(pick.map((f) => [f.node.path, edit(f)]), [], async () => {}, true);
-  return pick.map((f) => ({ path: f.node.path, since: f.since, pos: f.node.x + f.node.w / 2 + f.node.y + f.node.h / 2 }))
+  await app.applyBatch(farApart.map((f) => [f.node.path, edit(f)]), [], async () => {}, true);
+  const ordered = farApart.map((f) => ({ path: f.node.path, since: f.since, pos: f.node.x + f.node.w / 2 + f.node.y + f.node.h / 2 }))
     .sort((a, b) => a.pos - b.pos);
+  return { files: ordered, batchWave: timing.batchWave };
 });
-const waits = wave.map((w) => -w.since);
+const waits = wave.files.map((w) => -w.since);
 report(
-  waits[0] === 0 && waits[1] > 0 && waits[2] > waits[1] && waits[2] <= 0.25 + 1e-9,
-  `a batch of three starts as a wave across the canvas: ${waits.map((w) => w.toFixed(3)).join(', ')} s`,
+  waits[0] === 0 && waits[1] > 0 && waits[2] > waits[1] && waits[2] <= wave.batchWave + 1e-9,
+  `a batch of three starts one after another as a wave across the canvas within timing.batchWave (${wave.batchWave} s): ${waits.map((w) => w.toFixed(3)).join(', ')} s`,
 );
 await page.evaluate(() => window.__check.step(2));
 
-// A file deleted.
 const del = await page.evaluate(async (path) => {
   const app = window.__sanity.app;
   const layers = app.scene.residency.textures.stats().layers;
   const src = app.lastSource;
   await app.relayout({ ...src, entries: src.entries.filter((e) => e.path !== path) });
-  // The rest of the panels arriving from the reopen, as the loop would.
   while (app.pending.length > 0) app.uploadBudget();
   await window.__check.step(0.02);
   return { layers, leaving: app.scene.leaving.size };
@@ -134,8 +114,6 @@ report(redWash > 1000, `in red where it was: ${redWash} pixels`);
 report(gone.leaving === 0 && redAfter < 200, `and is gone after the fade: ${gone.leaving} leaving, ${redAfter} red pixels left`);
 report(gone.layers < del.layers, `its texture is let go: ${del.layers} layers, then ${gone.layers}`);
 
-// A flight to a small file far from the centre of the view, with the loop
-// given back.
 const flight = await page.evaluate(async () => {
   const { strayFromLine } = await import('/src/lib/canvas/camera.ts');
   const app = window.__sanity.app;

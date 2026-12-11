@@ -1,16 +1,3 @@
-// Asserts that the website works on a phone.
-//
-// One finger panned from the start, since touches arrive as pointer events;
-// two did nothing, and the toolbar and its menus were wider than the screen.
-// Checked in a phone's viewport with touch, the gestures sent as the browser
-// sends them:
-//
-//   one finger    pans, by as much as the finger moved
-//   two fingers   zoom about their middle, by as much as their distance
-//                 changed
-//   double tap    fits, as a double click does
-//   the chrome    one menu button instead of four, and nothing on the page,
-//                 the open menu included, wider than the screen
 import { base, camera, canvasBox, launch } from './browser.mjs';
 import { devices } from 'playwright';
 
@@ -36,7 +23,6 @@ const touch = (type, points) =>
   });
 const settle = () => page.waitForTimeout(250);
 
-// One finger, 80 by 50 pixels.
 let a = await camera(page);
 await touch('touchStart', [[200, 400]]);
 for (let i = 1; i <= 10; i++) await touch('touchMove', [[200 + i * 8, 400 + i * 5]]);
@@ -44,9 +30,8 @@ await touch('touchEnd', []);
 await settle();
 let b = await camera(page);
 const moved = [(a.x - b.x) * b.zoom, (a.y - b.y) * b.zoom];
-expect(Math.abs(moved[0] - 80) < 2 && Math.abs(moved[1] - 50) < 2, `one finger pans with it (${moved.map((v) => v.toFixed(0)).join(' by ')})`);
+expect(Math.abs(moved[0] - 80) < 2 && Math.abs(moved[1] - 50) < 2, `one finger moved 80 by 50 pixels pans by as much (${moved.map((v) => v.toFixed(0)).join(' by ')})`);
 
-// Two fingers from 40 to 200 pixels apart: five times the zoom.
 a = await camera(page);
 await touch('touchStart', [[180, 400], [220, 400]]);
 for (let i = 1; i <= 10; i++) await touch('touchMove', [[180 - i * 8, 400], [220 + i * 8, 400]]);
@@ -54,13 +39,11 @@ await touch('touchEnd', []);
 await settle();
 b = await camera(page);
 const ratio = b.zoom / a.zoom;
-expect(Math.abs(ratio - 5) < 0.25, `two fingers zoom by their spread (${ratio.toFixed(2)} times)`);
-// About their middle: the world point under it stays under it.
+expect(Math.abs(ratio - 5) < 0.25, `two fingers spread from 40 to 200 pixels zoom by five times (${ratio.toFixed(2)} times)`);
 const box = await canvasBox(page);
 const under = (c, sx) => c.x + (sx - box.x - box.w / 2) / c.zoom;
-expect(Math.abs((under(a, 200) - under(b, 200)) * b.zoom) < 2, 'and about their middle');
+expect(Math.abs((under(a, 200) - under(b, 200)) * b.zoom) < 2, 'and about their middle, which stays over the same world point');
 
-// A double tap over the background fits the project.
 await page.evaluate(() => window.__sanity.zoomTo(0.2));
 await settle();
 const layout = await page.evaluate(() => {
@@ -68,8 +51,7 @@ const layout = await page.evaluate(() => {
   const f = cam.fitFor(...layout.bounds);
   return { zoom: f.zoom };
 });
-// A point outside the project: far to the left of it.
-const bg = await page.evaluate(() => {
+const leftOfProject = await page.evaluate(() => {
   const { cam, layout } = window.__sanity.app;
   cam.x = layout.bounds[0] - cam.vw / cam.zoom / 4;
   window.__sanity.app.invalidate();
@@ -78,7 +60,7 @@ const bg = await page.evaluate(() => {
 });
 await settle();
 for (let i = 0; i < 2; i++) {
-  await touch('touchStart', [bg]);
+  await touch('touchStart', [leftOfProject]);
   await touch('touchEnd', []);
   await page.waitForTimeout(80);
 }
@@ -86,9 +68,8 @@ await page.waitForTimeout(900);
 b = await camera(page);
 expect(Math.abs(b.zoom / layout.zoom - 1) < 0.01, `a double tap on the background fits the project (${b.zoom.toFixed(4)} of ${layout.zoom.toFixed(4)})`);
 
-// The chrome.
 const triggers = await page.locator('header .trigger').allTextContents();
-expect(triggers.length === 1 && triggers[0].trim() === 'Menu', `one menu button (${triggers.map((t) => t.trim()).join(', ')})`);
+expect(triggers.length === 1 && triggers[0].trim() === 'Menu', `one menu button instead of four (${triggers.map((t) => t.trim()).join(', ')})`);
 await page.getByRole('button', { name: 'Menu', exact: true }).tap();
 await page.waitForTimeout(300);
 const wide = await page.evaluate(() => {

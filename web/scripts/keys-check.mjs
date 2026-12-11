@@ -1,18 +1,3 @@
-// Asserts what the keyboard shortcuts do, and where they do nothing.
-//
-//   Space and f   fit the whole project, even with a toolbar button focused,
-//                 which a click leaves behind and which space would otherwise
-//                 press again
-//   left, right   older and newer through the history, as the ticker's
-//                 arrows are laid out; [ and ] too
-//   in the search field none of them: space is a space and the arrows move
-//                 the caret
-//   with Cmd      nothing, since Cmd and an arrow is the system's
-//
-// The history is only there in the desktop app, so it is given four commits
-// here, and `at` is made to follow `target`: without a scan a step returns at
-// once, and what is being checked is where the keys send the ticker, not the
-// step itself.
 import { camera, openApp } from './browser.mjs';
 
 const { browser, page } = await openApp({ width: 1000, height: 700, source: 'demo=pathsim' });
@@ -27,7 +12,6 @@ const same = (a, b) => Math.abs(a.x - b.x) < 1e-6 && Math.abs(a.y - b.y) < 1e-6
   && Math.abs(a.zoom - b.zoom) < 1e-9;
 const fitted = await camera(page);
 
-// Space with the Project button focused.
 await page.evaluate(() => window.__sanity.zoomTo(0.5));
 await page.locator('header .trigger').first().click();
 await page.keyboard.press('Escape');
@@ -36,14 +20,12 @@ await page.waitForFunction(() => !window.__sanity.app.cam.flying, null, { timeou
 expect(same(await camera(page), fitted), 'space fits the project with a toolbar button focused');
 expect(await page.evaluate(() => document.querySelectorAll('[role=menu]').length === 0), 'and does not press the button again');
 
-// f.
 await page.evaluate(() => window.__sanity.zoomTo(0.5));
 await page.keyboard.press('f');
 await page.waitForFunction(() => !window.__sanity.app.cam.flying, null, { timeout: 5000 });
 expect(same(await camera(page), fitted), 'f fits the project');
 
-// The history.
-await page.evaluate(async () => {
+const givenFourCommitsWithStepsThatLandAtOnce = () => page.evaluate(async () => {
   const url = performance.getEntriesByType('resource').map((e) => e.name)
     .find((n) => n.includes('state/history.svelte'));
   const { history } = await import(url);
@@ -53,6 +35,7 @@ await page.evaluate(async () => {
   }));
   Object.defineProperty(history, 'at', { get() { return this.target; }, set() {} });
 });
+await givenFourCommitsWithStepsThatLandAtOnce();
 const target = () => page.evaluate(() => window.__history.target);
 await page.mouse.click(500, 400);
 await page.keyboard.press('ArrowLeft');
@@ -67,7 +50,6 @@ expect((await target()) === -1, 'and ] as well, stopping at the present');
 await page.keyboard.press('Meta+ArrowLeft');
 expect((await target()) === -1, 'Cmd and an arrow is left to the system');
 
-// The search field.
 const before = await camera(page);
 await page.keyboard.press('/');
 await page.keyboard.type('a b');
