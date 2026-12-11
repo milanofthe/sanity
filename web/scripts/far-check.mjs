@@ -12,7 +12,7 @@
 //              are softer than the live frame by construction, resampled
 //              twice, but a hole or an offset is far outside that.
 //   cost       a frame at rest costs next to nothing, which is the point.
-import { base, canvasShot, launch, pixelDiff, settled, withPageHelpers } from './browser.mjs';
+import { base, canvasShot, launch, meanDifference, pixelDiff, settled, withPageHelpers } from './browser.mjs';
 
 const FILES = Number(process.env.SANITY_FAR_FILES ?? 10000);
 
@@ -98,15 +98,6 @@ const shot = async (mode) => {
   return { ms, far, png };
 };
 
-const diff = (a, b) => {
-  let sum = 0;
-  for (let i = 0; i < a.data.length; i += 4) {
-    sum += Math.abs(a.data[i] - b.data[i]) + Math.abs(a.data[i + 1] - b.data[i + 1])
-      + Math.abs(a.data[i + 2] - b.data[i + 2]);
-  }
-  return sum / ((a.data.length / 4) * 3);
-};
-
 await page.evaluate(() => {
   const s = window.__sanity.app.scene;
   const stream = s.stream.bind(s);
@@ -180,8 +171,8 @@ await page.evaluate(() => {
 const changedPixels = pixelDiff(unchanged, partialPng, 0);
 const partialOff = pixelDiff(partialPng, fullPng, 0);
 
-const restDiff = diff(rest.png, live.png);
-const movingDiff = diff(moving.png, live.png);
+const restDiff = meanDifference(rest.png, live.png);
+const movingDiff = meanDifference(moving.png, live.png);
 const report = (ok, text) => {
   console.log(`${ok ? 'ok  ' : 'FAIL'}  ${text}`);
   if (!ok) failures++;
