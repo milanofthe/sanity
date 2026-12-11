@@ -8,10 +8,11 @@ mod history;
 mod scanjob;
 mod video;
 
+use sanity_core::constants::THUMB_MAX;
 use sanity_core::find;
 use sanity_watch::{self as watch, is_under, reconcile, DirIndex, WatchSlot};
 use sanity_core::scan::{self, ScannedFile};
-use sanity_core::wire::{encode, FileData, FLAG_BINARY};
+use sanity_core::wire::{encode, pack_payloads, FileData, FLAG_BINARY};
 use serde::Serialize;
 use tauri::ipc::Response;
 use tauri::{Emitter, Manager, State};
@@ -350,7 +351,7 @@ async fn thumbs(
         held.push(hit);
     }
 
-    let made = sanity_core::thumb::thumbnails(&todo, sanity_core::constants::THUMB_MAX);
+    let made = sanity_core::thumb::thumbnails(&todo, THUMB_MAX);
     let mut fresh = made.into_iter();
     let blob_bytes = sanity_core::history::blobs(&root, &blobs_todo);
     let mut wrote = false;
@@ -363,7 +364,7 @@ async fn thumbs(
         } else if let Some(id) = blob_of(i) {
             blob_bytes
                 .get(&id)
-                .and_then(|b| sanity_core::thumb::thumbnail(b, sanity_core::constants::THUMB_MAX))
+                .and_then(|b| sanity_core::thumb::thumbnail(b, THUMB_MAX))
         } else if inside[i].is_some() {
             fresh.next().flatten()
         } else {
@@ -455,26 +456,11 @@ async fn pdf_page(
     Ok(Response::new(png))
 }
 
-pub fn pack_payloads(payloads: &[(&str, &[u8])]) -> Result<Vec<u8>, String> {
-    let index: Vec<(&str, u32)> = payloads.iter().map(|(p, b)| (*p, b.len() as u32)).collect();
-    let header = serde_json::to_vec(&index).map_err(|e| e.to_string())?;
-
-    let total: usize = payloads.iter().map(|(_, b)| b.len()).sum();
-    let mut out = Vec::with_capacity(8 + header.len() + total);
-    out.extend_from_slice(&(header.len() as u32).to_le_bytes());
-    out.extend_from_slice(&(payloads.len() as u32).to_le_bytes());
-    out.extend_from_slice(&header);
-    for (_, b) in payloads {
-        out.extend_from_slice(b);
-    }
-    Ok(out)
-}
-
 fn framed(header: &impl Serialize, payloads: &[(&str, &[u8])]) -> Result<Response, String> {
     let header = serde_json::to_vec(header).map_err(|e| e.to_string())?;
     let mut out = (header.len() as u32).to_le_bytes().to_vec();
     out.extend_from_slice(&header);
-    out.extend_from_slice(&pack_payloads(payloads)?);
+    out.extend_from_slice(&pack_payloads(payloads).map_err(|e| e.to_string())?);
     Ok(Response::new(out))
 }
 
@@ -1386,55 +1372,5 @@ mod tests {
     fn percentile_of_empty_is_one() {
         assert_eq!(width_percentile(&[], 0.9), 1);
         assert_eq!(width_percentile(&[0, 0], 0.9), 1);
-    }
-
-    fn payload_fixture() -> Vec<(&'static str, &'static [u8])> {
-        vec![("src/a.rs", &[1, 2, 3, 4]), ("b.ts", &[9]), ("c/d/e.py", &[7, 7, 7])]
-    }
-
-    #[test]
-    fn payload_packing_is_self_consistent() {
-        let payloads = payload_fixture();
-        let packed = pack_payloads(&payloads).unwrap();
-
-        let header_len = u32::from_le_bytes(packed[0..4].try_into().unwrap()) as usize;
-        let count = u32::from_le_bytes(packed[4..8].try_into().unwrap()) as usize;
-        assert_eq!(count, payloads.len());
-
-        let index: Vec<(String, u32)> =
-            serde_json::from_slice(&packed[8..8 + header_len]).unwrap();
-        assert_eq!(index.len(), payloads.len());
-
-        let mut offset = 8 + header_len;
-        for ((path, bytes), (ipath, ilen)) in payloads.iter().zip(index.iter()) {
-            assert_eq!(path, ipath);
-            assert_eq!(*ilen as usize, bytes.len());
-            assert_eq!(&packed[offset..offset + bytes.len()], *bytes);
-            offset += bytes.len();
-        }
-        assert_eq!(offset, packed.len(), "no trailing bytes");
-    }
-
-    #[test]
-    fn payload_golden() {
-        let packed = pack_payloads(&payload_fixture()).unwrap();
-        let hex: String = packed.iter().map(|b| format!("{b:02x}")).collect();
-        println!("payload golden {} bytes: {hex}", packed.len());
-        assert_eq!(
-            hex,
-            "2a000000030000005b5b227372632f612e7273222c345d2c5b22622e7473222c315d2c\
-             5b22632f642f652e7079222c335d5d0102030409070707",
-            "the blob that web/src/lib/sources/payload.test.ts unpacks"
-        );
-    }
-
-    #[test]
-    fn packing_an_empty_repo_is_valid() {
-        let packed = pack_payloads(&[]).unwrap();
-        let header_len = u32::from_le_bytes(packed[0..4].try_into().unwrap()) as usize;
-        assert_eq!(u32::from_le_bytes(packed[4..8].try_into().unwrap()), 0);
-        let index: Vec<(String, u32)> =
-            serde_json::from_slice(&packed[8..8 + header_len]).unwrap();
-        assert!(index.is_empty());
     }
 }

@@ -10,7 +10,7 @@ use std::collections::HashMap;
 
 use sanity_core::lang::extension_of;
 use sanity_core::scan;
-use sanity_core::wire::{encode, FileData, FLAG_BINARY};
+use sanity_core::wire::{encode, pack_payloads, FileData, FLAG_BINARY};
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -158,19 +158,8 @@ fn main() {
 }
 
 fn pack(payloads: &[(String, Vec<u8>)]) -> Vec<u8> {
-    let index: Vec<String> = payloads
-        .iter()
-        .map(|(p, b)| format!("[{},{}]", json_string(p), b.len()))
-        .collect();
-    let header = format!("[{}]", index.join(",")).into_bytes();
-    let mut out = Vec::new();
-    out.extend_from_slice(&(header.len() as u32).to_le_bytes());
-    out.extend_from_slice(&(payloads.len() as u32).to_le_bytes());
-    out.extend_from_slice(&header);
-    for (_, b) in payloads {
-        out.extend_from_slice(b);
-    }
-    out
+    let parts: Vec<(&str, &[u8])> = payloads.iter().map(|(p, b)| (p.as_str(), b.as_slice())).collect();
+    pack_payloads(&parts).expect("a path and a length serialise as JSON")
 }
 
 fn percentile(cols: &[u16], p: f64) -> u32 {

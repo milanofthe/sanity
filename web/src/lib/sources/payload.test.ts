@@ -12,7 +12,7 @@ const fromHex = (hex: string): ArrayBuffer => {
   return bytes.buffer;
 };
 
-test('unpacks the blob that payload_golden in src-tauri packs', () => {
+test('unpacks the blob that payload_golden in sanity-core packs', () => {
   const map = unpack(fromHex(GOLDEN));
   assert.deepEqual([...map.keys()], ['src/a.rs', 'b.ts', 'c/d/e.py']);
   assert.deepEqual([...new Uint8Array(map.get('src/a.rs')!)], [1, 2, 3, 4]);

@@ -191,6 +191,28 @@ pub fn encode(f: &FileData) -> Vec<u8> {
     out
 }
 
+/// Many payloads in one buffer, as `unpack` in `web/src/lib/sources/payload.ts` reads it.
+///
+/// ```text
+/// u32  header length in bytes
+/// u32  number of entries
+/// ...  header: JSON array of [path, byteLength]
+/// ...  payloads, in header order
+/// ```
+pub fn pack_payloads(payloads: &[(&str, &[u8])]) -> Result<Vec<u8>, serde_json::Error> {
+    let index: Vec<(&str, u32)> = payloads.iter().map(|(p, b)| (*p, b.len() as u32)).collect();
+    let header = serde_json::to_vec(&index)?;
+    let total: usize = payloads.iter().map(|(_, b)| b.len()).sum();
+    let mut out = Vec::with_capacity(8 + header.len() + total);
+    out.extend_from_slice(&(header.len() as u32).to_le_bytes());
+    out.extend_from_slice(&(payloads.len() as u32).to_le_bytes());
+    out.extend_from_slice(&header);
+    for (_, b) in payloads {
+        out.extend_from_slice(b);
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -251,6 +273,56 @@ mod tests {
         let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
         println!("golden {} bytes: {hex}", bytes.len());
         assert_eq!(hex, GOLDEN_OF_THE_TYPESCRIPT_TEST);
+    }
+
+    fn payload_fixture() -> Vec<(&'static str, &'static [u8])> {
+        vec![("src/a.rs", &[1, 2, 3, 4]), ("b.ts", &[9]), ("c/d/e.py", &[7, 7, 7])]
+    }
+
+    #[test]
+    fn payload_packing_is_self_consistent() {
+        let payloads = payload_fixture();
+        let packed = pack_payloads(&payloads).unwrap();
+
+        let header_len = u32::from_le_bytes(packed[0..4].try_into().unwrap()) as usize;
+        let count = u32::from_le_bytes(packed[4..8].try_into().unwrap()) as usize;
+        assert_eq!(count, payloads.len());
+
+        let index: Vec<(String, u32)> =
+            serde_json::from_slice(&packed[8..8 + header_len]).unwrap();
+        assert_eq!(index.len(), payloads.len());
+
+        let mut offset = 8 + header_len;
+        for ((path, bytes), (ipath, ilen)) in payloads.iter().zip(index.iter()) {
+            assert_eq!(path, ipath);
+            assert_eq!(*ilen as usize, bytes.len());
+            assert_eq!(&packed[offset..offset + bytes.len()], *bytes);
+            offset += bytes.len();
+        }
+        assert_eq!(offset, packed.len(), "no trailing bytes");
+    }
+
+    #[test]
+    fn payload_golden() {
+        let packed = pack_payloads(&payload_fixture()).unwrap();
+        let hex: String = packed.iter().map(|b| format!("{b:02x}")).collect();
+        println!("payload golden {} bytes: {hex}", packed.len());
+        assert_eq!(
+            hex,
+            "2a000000030000005b5b227372632f612e7273222c345d2c5b22622e7473222c315d2c\
+             5b22632f642f652e7079222c335d5d0102030409070707",
+            "the blob that web/src/lib/sources/payload.test.ts unpacks"
+        );
+    }
+
+    #[test]
+    fn packing_an_empty_repo_is_valid() {
+        let packed = pack_payloads(&[]).unwrap();
+        let header_len = u32::from_le_bytes(packed[0..4].try_into().unwrap()) as usize;
+        assert_eq!(u32::from_le_bytes(packed[4..8].try_into().unwrap()), 0);
+        let index: Vec<(String, u32)> =
+            serde_json::from_slice(&packed[8..8 + header_len]).unwrap();
+        assert!(index.is_empty());
     }
 
     #[test]
