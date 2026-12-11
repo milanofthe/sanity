@@ -1,27 +1,10 @@
-//! Dump a real scan to disk so the browser can render it.
-//!
-//!   cargo run --release -p sanity-core --example dump -- <repo> <outdir>
-//!
-//! Exists to close a verification gap: the Tauri window cannot be captured
-//! without screen recording permission, so without this there is no way to
-//! check what real code looks like on the canvas. The output is exactly the
-//! shape the Tauri commands return, so the frontend path being exercised is
-//! the same one that ships.
-
 use std::path::PathBuf;
 
-/// Largest picture the dump carries. The demo is served over the network and
-/// a single 30 megabyte render is not worth the wait; the panel falls back to
-/// its placeholder.
-const MAX_MEDIA_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_DEMO_MEDIA_BYTES: u64 = 8 * 1024 * 1024;
 
-/// A document's pages as the demo carries them: the first as large as its
-/// panel is ever drawn at the overview, the rest smaller, since an expanded
-/// document shows many of them at once, and no more than forty of them, so a
-/// long report does not become most of the demo's download.
 const FIRST_PAGE_WIDTH: u32 = 1000;
 const PAGE_WIDTH: u32 = 700;
-const MAX_PAGES: usize = 40;
+const MAX_DEMO_PAGES: usize = 40;
 
 use std::collections::HashMap;
 
@@ -42,12 +25,8 @@ fn main() {
     let listed = scan::list_files(&root).expect("list files");
 
     let mut files = Vec::new();
-    // Extension, files, lines, and the language its files are read under.
-    let mut groups: Vec<(String, u32, u32, u32)> = Vec::new();
+    let mut extension_files_lines_lang: Vec<(String, u32, u32, u32)> = Vec::new();
     let mut texts: Vec<(String, String)> = Vec::new();
-    // Payloads are held undecoded until the change state has been stamped in,
-    // because the state is part of the payload and git answers for the whole
-    // repository at once.
     let mut decoded: Vec<(String, FileData)> = Vec::new();
     let mut line_counts: HashMap<String, u32> = HashMap::new();
     let mut media_files = 0u32;
@@ -56,21 +35,15 @@ fn main() {
     let mut page_bytes = 0u64;
     let mut thumb_files = 0u32;
     let mut thumb_bytes = 0u64;
-    // Every thumbnail, to be written as one file. The app gets these from the
-    // `thumbs` command in batches; the demo has no backend to ask, and a
-    // hundred and sixteen separate requests is most of the time it takes to
-    // fill a canvas of pictures. One file, one request, same bytes.
     let mut thumbs: Vec<(String, Vec<u8>)> = Vec::new();
 
     for rel in &listed {
         let Some((data, info)) = scan::read_file(&root, rel) else { continue };
-        // A picture is listed with what its header says; anything else binary
-        // is left out, the same rule the app's own scan uses.
         if data.flags & FLAG_BINARY != 0 && info.media.is_none() {
             continue;
         }
         let ext = extension_of(rel).unwrap_or("(none)").to_ascii_lowercase();
-        match groups.iter_mut().find(|(e, _, _, _)| *e == ext) {
+        match extension_files_lines_lang.iter_mut().find(|(e, _, _, _)| *e == ext) {
             Some(g) => {
                 g.1 += 1;
                 g.2 += info.line_count;
@@ -78,7 +51,7 @@ fn main() {
                     g.3 = data.lang_id;
                 }
             }
-            None => groups.push((ext, 1, info.line_count, data.lang_id)),
+            None => extension_files_lines_lang.push((ext, 1, info.line_count, data.lang_id)),
         }
 
         let cols = percentile(&data.line_cols, 0.9);
@@ -101,30 +74,19 @@ fn main() {
         ));
         line_counts.insert(rel.clone(), info.line_count);
         decoded.push((rel.clone(), data));
-        // Text for the readable zoom level. Only for files small enough to be
-        // worth reading; the dump is a development artefact, not a cache.
         if info.line_count < 4000 && info.media.is_none() {
             if let Ok(t) = std::fs::read(root.join(rel)) {
                 texts.push((rel.clone(), scan::display_text(rel, &t)));
             }
         }
-        // A picture is copied in as it is, under media/, so the browser can
-        // fetch it and decode it at whatever resolution the zoom needs, and a
-        // thumbnail goes next to it under thumbs/. The app makes those on the
-        // fly through the `thumbs` command; the web demo has no backend to ask,
-        // so its thumbnails are baked here and the frontend path is the same.
-        if info.media.is_some() && info.byte_len <= MAX_MEDIA_BYTES {
+        if info.media.is_some() && info.byte_len <= MAX_DEMO_MEDIA_BYTES {
             let dst = out.join("media").join(rel);
             if let Some(parent) = dst.parent() {
                 std::fs::create_dir_all(parent).ok();
             }
-            // A document as its pages, rendered by the same code the app
-            // renders them with, next to its own name: `.png` for the first,
-            // `.p<n>.png` for the rest. The browser has no PDF renderer, and
-            // the file itself is never fetched, so it is not copied.
             if let Some(sanity_core::media::Media::Document { .. }) = info.media {
                 if let Ok(bytes) = std::fs::read(root.join(rel)) {
-                    let pages = sanity_core::pdf::page_count(rel, &bytes).unwrap_or(0).min(MAX_PAGES);
+                    let pages = sanity_core::pdf::page_count(rel, &bytes).unwrap_or(0).min(MAX_DEMO_PAGES);
                     for page in 0..pages {
                         let width = if page == 0 { FIRST_PAGE_WIDTH } else { PAGE_WIDTH };
                         let Ok((rgba, w, h)) = sanity_core::pdf::render_rgba(rel, &bytes, page, width) else { continue };
@@ -157,11 +119,9 @@ fn main() {
     let payloads: Vec<(String, Vec<u8>)> =
         decoded.iter().map(|(rel, d)| (rel.clone(), encode(d))).collect();
 
-    groups.sort_by_key(|g| std::cmp::Reverse(g.2));
-    let groups_json: Vec<String> = groups
+    extension_files_lines_lang.sort_by_key(|g| std::cmp::Reverse(g.2));
+    let groups_json: Vec<String> = extension_files_lines_lang
         .iter()
-        // The language goes with the group, so the demo's picker colours a
-        // file type the way the app's does.
         .map(|(id, f, l, lang)| {
             format!(r#"{{"id":{},"files":{f},"lines":{l},"lang":{lang}}}"#, json_string(id))
         })
@@ -175,8 +135,6 @@ fn main() {
     );
     std::fs::write(out.join("scan.json"), scan_json).expect("write scan.json");
     std::fs::write(out.join("payloads.bin"), pack(&payloads)).expect("write payloads.bin");
-    // The same container as the payloads, so the frontend has one parser for
-    // both. Empty when a repository has no pictures, which is a valid file.
     std::fs::write(out.join("thumbs.bin"), pack(&thumbs)).expect("write thumbs.bin");
 
     let texts_json: Vec<String> = texts
@@ -199,7 +157,6 @@ fn main() {
     );
 }
 
-/// Same layout as `pack_payloads` in src-tauri.
 fn pack(payloads: &[(String, Vec<u8>)]) -> Vec<u8> {
     let index: Vec<String> = payloads
         .iter()
@@ -225,7 +182,6 @@ fn percentile(cols: &[u16], p: f64) -> u32 {
     v[(((v.len() - 1) as f64) * p).floor() as usize].max(1) as u32
 }
 
-/// Minimal JSON string escaping; serde_json is not a dependency of the core.
 fn json_string(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');

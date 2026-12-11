@@ -1,12 +1,3 @@
-//! Time a content search over a real repository.
-//!
-//!   cargo run --release -p sanity-core --example find -- <repo> <query>
-//!
-//! The question this answers: whether a search can read and scan the whole
-//! tree on a debounced keystroke, or whether the text has to be held in
-//! memory. Reading is the honest option if it is fast enough, since the files
-//! change under the tool while it runs.
-
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -34,22 +25,17 @@ fn main() {
     println!("{:.1} MB of files", bytes as f64 / 1e6);
 
     for q in &queries {
-        // Twice: the first pass pays for whatever the page cache does not have,
-        // and a search while the tool is open is always the second kind.
-        for pass in 0..2 {
-            let t = Instant::now();
-            let hits = find::find_in_files(&root, &paths, q, 64);
-            let total: usize = hits.iter().map(|f| f.hits.len()).sum();
-            let ms = t.elapsed().as_secs_f64() * 1e3;
-            if pass == 1 {
-                println!(
-                    "{:>10}  {:>6} hits in {:>4} files  {:>6.1} ms",
-                    format!("\"{q}\""),
-                    total,
-                    hits.len(),
-                    ms
-                );
-            }
-        }
+        let _warm_page_cache = find::find_in_files(&root, &paths, q, 64);
+        let t = Instant::now();
+        let hits = find::find_in_files(&root, &paths, q, 64);
+        let total: usize = hits.iter().map(|f| f.hits.len()).sum();
+        let ms = t.elapsed().as_secs_f64() * 1e3;
+        println!(
+            "{:>10}  {:>6} hits in {:>4} files  {:>6.1} ms",
+            format!("\"{q}\""),
+            total,
+            hits.len(),
+            ms
+        );
     }
 }

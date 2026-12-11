@@ -7,7 +7,7 @@
 ; Measured on the 5300 lines of TeX in sane, where the grammar parses with no
 ; error regions at all.
 ;
-; Coarse on purpose: the capture names here resolve against HIGHLIGHT_NAMES in
+; Coarse on purpose: the capture names here resolve against HIGHLIGHT_KINDS in
 ; lang.rs and collapse into twelve wire-format kinds, and at three pixels per
 ; line the useful distinctions are command against prose, comment against the
 ; rest, and where the mathematics is.

@@ -1,15 +1,3 @@
-//! Inventory of real repositories: how big, how much of it a grammar covers,
-//! and how long it takes to read.
-//!
-//!   cargo run --release -p sanity-core --example scan -- <path>...
-//!
-//! This is where the numbers that drive decisions come from. It used to also
-//! report what an artefact filter dropped; that filter is gone, because a
-//! heuristic deciding for you is the wrong shape for the job and the file type
-//! picker does it per extension where you can see it. What is left is the part
-//! that still answers questions: which extensions carry the lines, and which
-//! of them no grammar is looking at.
-
 use std::path::Path;
 use std::time::Instant;
 
@@ -46,17 +34,11 @@ fn main() {
                 continue;
             }
         };
-        // `SANITY_IGNORED=n` adds up to n of the files git ignores, which is
-        // what the switch in the View menu does. Here so the cost of that
-        // switch can be measured rather than guessed.
         if let Ok(cap) = std::env::var("SANITY_IGNORED").unwrap_or_default().parse::<usize>() {
             let (extra, total) = scan::git_ignored_files(root, cap);
             println!("{name:<16} ignored: {} of {total}, taken", extra.len());
             listed.extend(extra);
         }
-        // Listing and reading are reported apart: one walks directories and
-        // asks git what to ignore, the other reads and tokenises, and they are
-        // two different costs when the question is where the time goes.
         let list_ms = t0.elapsed().as_millis();
 
         let mut files = 0u32;
@@ -64,14 +46,9 @@ fn main() {
         let mut binary = 0u32;
         let mut spans = 0u64;
         let mut highlighted = 0u64;
-        // Lines with no grammar, by extension: the list that decides which
-        // one to add next.
-        let mut missing: Vec<(String, u64)> = Vec::new();
+        let mut lines_without_grammar: Vec<(String, u64)> = Vec::new();
         let mut by_ext: Vec<(String, u64)> = Vec::new();
 
-        // Read the way the app reads, across the cores: this example used to
-        // read one file after another, which measured a scan four to eight
-        // times slower than the one anybody actually waits for.
         for (rel, read) in listed.iter().zip(scan::read_all(root, &listed)) {
             let Some((data, info)) = read else { continue };
             if data.flags & sanity_core::wire::FLAG_BINARY != 0 {
@@ -87,7 +64,7 @@ fn main() {
                 .unwrap_or_else(|| "(none)".into());
             add(&mut by_ext, &ext, info.line_count as u64);
             if data.flags & sanity_core::wire::FLAG_NO_GRAMMAR != 0 {
-                add(&mut missing, &ext, info.line_count as u64);
+                add(&mut lines_without_grammar, &ext, info.line_count as u64);
             } else {
                 highlighted += info.line_count as u64;
             }
@@ -104,10 +81,10 @@ fn main() {
             by_ext.iter().take(6).map(|(e, l)| format!("{e} {l}")).collect();
         println!("    lines by extension: {}", top.join(", "));
 
-        if !missing.is_empty() {
-            missing.sort_by_key(|(_, l)| std::cmp::Reverse(*l));
+        if !lines_without_grammar.is_empty() {
+            lines_without_grammar.sort_by_key(|(_, l)| std::cmp::Reverse(*l));
             let top: Vec<String> =
-                missing.iter().take(6).map(|(e, l)| format!("{e} {l}")).collect();
+                lines_without_grammar.iter().take(6).map(|(e, l)| format!("{e} {l}")).collect();
             println!("    no grammar:         {}", top.join(", "));
         }
     }

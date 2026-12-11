@@ -1,57 +1,26 @@
-//! Notebooks as what they are: cells, not JSON.
-//!
-//! A `.ipynb` is a JSON document with its outputs embedded as base64, and
-//! treating it as text means drawing that. Measured on pathsim's
-//! `docs/source/examples/abs_braking.ipynb`: 727 lines, one of them 448,358
-//! characters long, which the wire format clips at 4095 columns and the panel
-//! then wraps across 45 rows of a 91 column column. Its actual content is 247
-//! lines of code and 86 of markdown in 28 cells. Across pathsim's 34
-//! notebooks that was 12,634 lines, 18 percent of everything the canvas drew,
-//! and a good part of it base64, which tokenises as nothing and reads as grey
-//! noise.
-//!
-//! So a notebook is read here instead: code cells as code, markdown cells as
-//! prose, and one line per output saying what it is. The same 34 notebooks
-//! come to 5733 lines, abs_braking to 424 with its widest line at 235
-//! columns, and what fills a panel is the notebook rather than its encoding.
-//!
-//! The output lines are placeholders on purpose. Drawing a plot where its
-//! cell is belongs to the image work, see issues #20 and #21.
-
 use serde_json::Value;
 
 use crate::wire::{pack_span, FileData, Kind};
 
-/// Which grammar a line belongs to. A notebook mixes two, and the tokeniser
-/// is pointed at them per line rather than per file.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum LineKind {
     Code,
     Prose,
-    /// An output placeholder, which belongs to no grammar.
     Output,
 }
 
-/// A notebook flattened into lines, with what each line is.
 pub struct Notebook {
     pub source: String,
     pub kinds: Vec<LineKind>,
-    /// Extension of the kernel's language, for the grammar lookup. "py" when
-    /// the notebook does not say.
     pub lang_ext: String,
 }
 
-/// Lines of output text kept per output before the rest is summarised. A
-/// traceback is worth seeing and a training log is not.
-const OUTPUT_LINES: usize = 24;
+const OUTPUT_LINES_KEPT: usize = 24;
 
 pub fn is_notebook(rel: &str) -> bool {
     rel.rsplit('.').next().map(|e| e.eq_ignore_ascii_case("ipynb")) == Some(true)
 }
 
-/// Read a notebook. Returns `None` for anything that is not one, including a
-/// file that merely has the extension, so the caller falls back to treating it
-/// as text rather than showing nothing.
 pub fn parse(text: &str) -> Option<Notebook> {
     let doc: Value = serde_json::from_str(text).ok()?;
     let cells = doc.get("cells")?.as_array()?;
@@ -99,12 +68,6 @@ impl Notebook {
         self.kinds.push(kind);
     }
 
-    /// One view of the notebook, with every line that is not `kind` blanked.
-    ///
-    /// Blanked rather than removed, so the view has the same lines as the
-    /// notebook and a span on line 40 of the view is a span on line 40 of the
-    /// panel. Two views and two parses per notebook, rather than one parse per
-    /// cell: on pathsim's 34 notebooks that is 68 parses instead of about 900.
     pub fn view(&self, kind: LineKind) -> String {
         let mut out = String::with_capacity(self.source.len());
         for (line, k) in self.source.lines().zip(self.kinds.iter()) {
@@ -117,8 +80,6 @@ impl Notebook {
     }
 }
 
-/// A cell's source, which the format allows as a list of lines or one string.
-/// Trailing newlines belong to the format, not to the line.
 fn source_lines(v: Option<&Value>) -> Vec<String> {
     let text = match v {
         Some(Value::Array(parts)) => parts
@@ -133,12 +94,6 @@ fn source_lines(v: Option<&Value>) -> Vec<String> {
     trimmed.split('\n').map(str::to_string).collect()
 }
 
-/// One output, as the lines it is worth.
-///
-/// Text and tracebacks are kept, since that is what you look at when
-/// something failed. Anything with pixels or markup in it becomes a single
-/// line naming the type and, for an image, its size, which is also the line
-/// an image will eventually be drawn on.
 fn push_output(nb: &mut Notebook, out: &Value) {
     let data = out.get("data");
 
@@ -156,7 +111,6 @@ fn push_output(nb: &mut Notebook, out: &Value) {
         return;
     }
 
-    // A stream (stdout, stderr) or an error, both of which are text.
     if let Some(text) = out.get("text") {
         push_text(nb, source_lines(Some(text)));
         return;
@@ -178,18 +132,14 @@ fn push_output(nb: &mut Notebook, out: &Value) {
 
 fn push_text(nb: &mut Notebook, lines: Vec<String>) {
     let total = lines.len();
-    for line in lines.into_iter().take(OUTPUT_LINES) {
+    for line in lines.into_iter().take(OUTPUT_LINES_KEPT) {
         nb.push(&line, LineKind::Output);
     }
-    if total > OUTPUT_LINES {
-        nb.push(&format!("[ {} more lines ]", total - OUTPUT_LINES), LineKind::Output);
+    if total > OUTPUT_LINES_KEPT {
+        nb.push(&format!("[ {} more lines ]", total - OUTPUT_LINES_KEPT), LineKind::Output);
     }
 }
 
-/// Pixel size of an image output, read from the encoded bytes rather than
-/// from metadata, which is optional and often absent. PNG and GIF carry it in
-/// a fixed header; JPEG and SVG are reported without a size rather than
-/// decoded here.
 fn image_size(mime: &str, payload: &Value) -> Option<(u32, u32)> {
     if !mime.starts_with("image/") {
         return None;
@@ -199,9 +149,8 @@ fn image_size(mime: &str, payload: &Value) -> Option<(u32, u32)> {
         Value::String(s) => s.clone(),
         _ => return None,
     };
-    // Only the head is needed, and a base64 line break costs nothing to drop.
     let head: String = raw.chars().filter(|c| !c.is_whitespace()).take(64).collect();
-    let bytes = base64_head(&head)?;
+    let bytes = decode_base64_head(&head)?;
     if bytes.len() >= 24 && bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
         let w = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
         let h = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
@@ -215,9 +164,7 @@ fn image_size(mime: &str, payload: &Value) -> Option<(u32, u32)> {
     None
 }
 
-/// Enough base64 to read an image header. Hand-rolled because pulling in a
-/// dependency to decode 48 bytes is not a trade.
-fn base64_head(s: &str) -> Option<Vec<u8>> {
+fn decode_base64_head(s: &str) -> Option<Vec<u8>> {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = Vec::with_capacity(s.len() / 4 * 3);
     let mut acc: u32 = 0;
@@ -237,7 +184,6 @@ fn base64_head(s: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// A traceback arrives with terminal colour codes in it.
 fn strip_ansi(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars();
@@ -255,9 +201,6 @@ fn strip_ansi(s: &str) -> String {
     out
 }
 
-/// Kernel language to file extension, for the grammar lookup. Only the ones a
-/// notebook is actually written in; anything else falls through to Python,
-/// whose grammar at least agrees about comments and strings.
 fn language_extension(language: &str) -> String {
     match language {
         "julia" => "jl",
@@ -270,13 +213,6 @@ fn language_extension(language: &str) -> String {
     .to_string()
 }
 
-/// Tokenise a notebook: one parse for its code, one for its prose, and a span
-/// of its own for every output line.
-///
-/// The line metrics come from the notebook's own text, so widths and
-/// indentation are what the panel will draw; only the spans come from the two
-/// views. `lang_id` is the code language's, since that is what the file is
-/// about and what the coverage report should count it as.
 pub fn tokenize(nb: &Notebook) -> FileData {
     let mut data = crate::scan::plain_file_data(&nb.source);
 
@@ -296,8 +232,6 @@ pub fn tokenize(nb: &Notebook) -> FileData {
         let from = match kind {
             LineKind::Code => code.as_ref(),
             LineKind::Prose => prose.as_ref(),
-            // An output line has no grammar: one span over its text, in the
-            // colour comments take, which is what it is.
             LineKind::Output => {
                 let cols = data.line_cols[line] as u32;
                 let indent = data.line_indent[line] as u32;
@@ -308,7 +242,6 @@ pub fn tokenize(nb: &Notebook) -> FileData {
             }
         };
         let Some(view) = from else { continue };
-        // A view has the notebook's lines, so line `n` there is line `n` here.
         if line + 1 >= view.span_start.len() {
             continue;
         }
@@ -398,6 +331,6 @@ mod tests {
         let nb = parse(&doc).expect("parses");
         let last = nb.source.lines().last().unwrap();
         assert_eq!(last, "[ 76 more lines ]");
-        assert_eq!(nb.source.lines().count(), 1 + OUTPUT_LINES + 1);
+        assert_eq!(nb.source.lines().count(), 1 + OUTPUT_LINES_KEPT + 1);
     }
 }

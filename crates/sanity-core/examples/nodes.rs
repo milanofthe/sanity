@@ -1,19 +1,8 @@
-//! Parse a file with a named grammar and report what the tree looks like.
-//!
-//!   cargo run -p sanity-core --example nodes -- <grammar> <file> [depth]
-//!
-//! Exists because a highlight query has to be written against the node names a
-//! grammar actually produces, and a grammar that ships no query usually ships
-//! no list of them either. Also reports the share of the file that landed
-//! inside an ERROR or MISSING node, which is the only honest answer to whether
-//! a grammar fits a dialect it was not written for.
-
 use std::collections::BTreeMap;
 
 use tree_sitter::{Language, Parser};
 
-/// Any grammar in the registry, by its registry name or by an extension.
-fn grammar(name: &str) -> Option<Language> {
+fn grammar_by_name_or_extension(name: &str) -> Option<Language> {
     let g = sanity_core::lang::grammar_for_name(name)
         .or_else(|| sanity_core::lang::grammar_for_extension(name))?;
     Some(g.config.language.clone())
@@ -27,7 +16,7 @@ fn main() {
     };
     let show_depth: usize = args.next().and_then(|d| d.parse().ok()).unwrap_or(0);
 
-    let Some(language) = grammar(&name) else {
+    let Some(language) = grammar_by_name_or_extension(&name) else {
         eprintln!("unknown grammar: {name}");
         std::process::exit(2);
     };
@@ -39,8 +28,6 @@ fn main() {
     let tree = parser.parse(&text, None).expect("parse");
     let ms = started.elapsed().as_millis();
 
-    // Bytes covered by an error, counting each error region once: errors nest,
-    // and summing every node would report more than the file is long.
     let mut error_bytes = 0usize;
     let mut errors = 0usize;
     let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
